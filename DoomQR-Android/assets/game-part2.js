@@ -39,9 +39,17 @@ function spawnEnemy(type) {
 function kill(e) {
   if (e.dead) return;
   e.dead = true; e.hp = 0;
+  enemiesKilled++;
+  if (e.def.hp > 99) bossesKilled++;
+  var now = Date.now();
+  if (now - lastKillTime < 1200) { combo++; comboTimer = 1.5; }
+  else { combo = 1; comboTimer = 1.5; }
+  lastKillTime = now;
   var reward = e.def.reward;
-  coins += reward;
-  floatText(e.x, e.y - 4, '+' + reward, 6);
+  var comboBonus = max(0, combo - 1);
+  var total = reward + comboBonus;
+  coins += total;
+  floatText(e.x, e.y - 4, '+' + total + (comboBonus ? ' x' + combo : ''), comboBonus ? 13 : 6);
   burst(e.x, e.y, e.def.pal, e.def.hp > 99 ? 30 : 8, 30);
   if (e.def.hp > 99) { shake = 8; ring(e.x, e.y, 14, 19); }
 }
@@ -52,6 +60,7 @@ function hit(e, amount, opts) {
   var dmg = opts.ignoreArmor ? amount : max(1, amount - e.armor);
   e.hp -= dmg;
   e.flash = .08;
+  if (opts.crit) floatText(e.x, e.y - 6, 'CRIT', 7);
   if (opts.slow) { e.slowTimer = max(e.slowTimer, 1.5); e.slowMul = min(e.slowMul, opts.slow); }
   if (opts.burn) { e.burnTimer = max(e.burnTimer, 3); e.burnDps = max(e.burnDps, opts.burn); }
   if (opts.poison) { e.poisonTimer = max(e.poisonTimer, 5); e.poisonDps = max(e.poisonDps, opts.poison); }
@@ -66,6 +75,14 @@ function leak(e) {
   shake = 6;
   floatText(basePos[0], basePos[1] - 8, '-' + cost, 19);
   burst(basePos[0], basePos[1], [19, 5, 6], 12, 30);
+  if (lives <= 0 && !gameOverAwarded) {
+    gameOverAwarded = true;
+    var g = max(1, floor(wave / 2) + 1);
+    gems += g;
+    floatText(basePos[0], basePos[1] - 16, '+ ' + g + ' GEMS', 13);
+    saveMeta();
+    banner('RUN OVER - ' + g + ' GEMS', 19);
+  }
   if (lives <= 0) gameOver = true;
 }
 
@@ -79,17 +96,18 @@ function damageTower(t, amount) {
   ring(t.x, t.y, 7, 19);
   if (t.hp <= 0) dismantleTower(t);
 }
-function dismantleTower(t) {
+function dismantleTower(t, refund) {
   var idx = t.row * 10 + t.col;
-  var refund = floor(TOWER_TYPES[t.type].cost * .5);
-  coins += refund;
-  floatText(t.x, t.y - 14, '+' + refund, 6);
+  if (typeof refund === 'number' && refund > 0) {
+    coins += refund;
+    floatText(t.x, t.y - 14, '+' + refund, 6);
+  }
   burst(t.x, t.y, [6, 7, 8], 16, 30);
   ring(t.x, t.y, 10, 6);
   grid[idx] = 0;
   delete towerGrid[idx];
   towers = towers.filter(function (tt) { return tt !== t; });
-  banner('TOWER DISMANTLED', 19);
+  banner(refund ? 'TOWER SOLD' : 'TOWER DISMANTLED', refund ? 6 : 19);
 }
 function targetY(p) { return p.target && !p.target.dead ? p.target.y : p.ty; }
 function landMissile(p) {
@@ -97,7 +115,7 @@ function landMissile(p) {
   for (j = 0; j < enemies.length; j++) {
     e = enemies[j];
     if (e.dead || (e.air && !p.air)) continue;
-    if (hypot(e.x - p.tx, e.y - p.ty) <= p.splash) hit(e, p.dmg, {});
+    if (hypot(e.x - p.tx, e.y - p.ty) <= p.splash) hit(e, p.dmg, { crit: p.crit });
   }
   ring(p.tx, p.ty, p.splash, p.color);
   burst(p.tx, p.ty, [p.color, 7], 8, 28);
@@ -105,12 +123,12 @@ function landMissile(p) {
   // meteor impact flash
   if (p.arc === 2) { flash(p.tx - 6, p.ty - 6, 12, 12, '#ffe'); shake = max(shake, 5); }
 }
-function fire(t, def, target, dmg, range) {
+function fire(t, def, target, dmg, range, crit) {
   var i, e, list, last, used;
   if (def.kind === 'proj') {
     projectiles.push({
       x: t.x, y: t.y - 3, target: target, tx: target.x, ty: target.y, speed: def.ps,
-      dmg: dmg, splash: def.splash, color: def.pc, air: def.air, life: 2.5, arc: 0
+      dmg: dmg, splash: def.splash, color: def.pc, air: def.air, life: 2.5, arc: 0, crit: !!crit
     });
     ring(t.x, t.y, 4, def.pc);
     return;
@@ -194,18 +212,39 @@ function updateTowers(dt) {
     var t = towers[i], def = TOWER_TYPES[t.type], range = def.range + 4 * t.level;
     t.cd -= dt; t.flash -= dt;
     if (t.cd > 0) continue;
-    var target = null, j, e;
-    for (j = 0; j < enemies.length; j++) {
-      e = enemies[j];
-      if (e.dead || (e.air && !def.air)) continue;
-      if (dist(t, e) > range) continue;
-      if (!target || e.prog > target.prog) target = e;
-    }
+    var target = pickTarget(t, def, range);
     if (!target) continue;
     t.cd = def.cd * (1 - .12 * t.level);
     t.flash = .08;
-    fire(t, def, target, def.dmg * DMG[t.level] * (1 + overcharge), range);
+    var dmg = def.dmg * DMG[t.level] * (1 + overcharge) * perkMult('dmg');
+    // critical hit chance grows with tower level
+    var crit = rand() < (0.05 + 0.06 * t.level);
+    if (crit) dmg *= 2;
+    fire(t, def, target, dmg, range, crit);
   }
+}
+
+function pickTarget(t, def, range) {
+  var best = null, j, e, d;
+  var mode = t.mode || 0;
+  for (j = 0; j < enemies.length; j++) {
+    e = enemies[j];
+    if (e.dead || (e.air && !def.air)) continue;
+    d = dist(t, e);
+    if (d > range) continue;
+    var take = false;
+    if (!best) take = true;
+    else {
+      var bd = dist(t, best);
+      if (mode === 0) take = e.prog > best.prog;                 // FIRST (furthest along)
+      else if (mode === 1) take = e.prog < best.prog;            // LAST
+      else if (mode === 2) take = e.hp > best.hp;                // STRONG
+      else if (mode === 3) take = e.hp < best.hp;                // WEAK
+      else if (mode === 4) take = d < bd;                        // CLOSE
+    }
+    if (take) best = e;
+  }
+  return best;
 }
 
 function updateEnemies(dt) {

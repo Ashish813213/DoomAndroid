@@ -170,11 +170,86 @@ var towers = [], enemies = [], queue = [], projectiles = [];
 var particles = [], rings = [], texts = [], beams = [], arcs = [], flashes = [];
 var coins = 100, lives = 20, wave = 0, zonesUnlocked = 1, wingsUnlocked = 0, selected = 0, speed = 1, overcharge = 0;
 var townHalls = [];
-var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, gameOver = false, shake = 0;
+var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, gameOver = false, gameOverAwarded = false, shake = 0;
 var unlocked = TOWER_TYPES.map(function (t) { return t.unlock <= 1; });
 var bannerQueue = [], bannerText = '', bannerLife = 0, bannerColor = 7, lastMusicName = '';
 var DMG = [1, 1.7, 2.7, 4.2, 6.5];
 var MAX_LEVEL = 4;
+
+/* ---------------- meta progression (gems + perks + achievements) ---------------- */
+/* Gems are earned on game over and spent on permanent perks that survive runs. */
+var gems = 0, perkDmg = 0, perkHp = 0, perkCoins = 0;
+var PERK_COST_DMG = [25, 50, 100, 200, 400];
+var PERK_COST_HP = [20, 40, 80, 160, 320];
+var PERK_COST_COINS = [30, 60, 120, 240, 480];
+var perkLvl = { dmg: 0, hp: 0, coins: 0 };
+
+var ACH = [
+  { id: 'wave5',  n: 'FIVE WAVES',  d: 'Reach wave 5',  need: function(){ return wave >= 5; } },
+  { id: 'wave25', n: 'QUARTER CENTURY', d: 'Reach wave 25', need: function(){ return wave >= 25; } },
+  { id: 'wave50', n: 'HALF CENTURY', d: 'Reach wave 50', need: function(){ return wave >= 50; } },
+  { id: 'wave100',n: 'CENTURY',     d: 'Reach wave 100', need: function(){ return wave >= 100; } },
+  { id: 'tower10',n: 'BUILDER',     d: 'Build 10 towers', need: function(){ return towersBuilt >= 10; } },
+  { id: 'tower50',n: 'ARCHITECT',   d: 'Build 50 towers', need: function(){ return towersBuilt >= 50; } },
+  { id: 'kill100',n: 'SLAYER',      d: 'Kill 100 enemies', need: function(){ return enemiesKilled >= 100; } },
+  { id: 'kill500',n: 'SLAYER-X',    d: 'Kill 500 enemies', need: function(){ return enemiesKilled >= 500; } },
+  { id: 'gems50', n: 'GEM HOARDER', d: 'Own 50 gems', need: function(){ return gems >= 50; } },
+  { id: 'boss10', n: 'BOSS HUNTER', d: 'Down 10 bosses', need: function(){ return bossesKilled >= 10; } }
+];
+var achUnlocked = {};
+var towersBuilt = 0, enemiesKilled = 0, bossesKilled = 0;
+
+/* ---------------- combo / crit ---------------- */
+var combo = 0, comboTimer = 0, lastKillTime = 0;
+function perkMult(which) {
+  var l = perkLvl[which];
+  if (which === 'dmg') return 1 + perkDmg * 0.10 * l;
+  if (which === 'hp')  return 1 + perkHp * 0.15 * l;
+  if (which === 'coins') return 1 + perkCoins * 0.10 * l;
+  return 1;
+}
+var TARGET_MODES = ['FIRST','LAST','STRONG','WEAK','CLOSE'];
+function targetName(t) { return TARGET_MODES[t.mode] || TARGET_MODES[0]; }
+
+function checkAch() {
+  var any = false;
+  for (var i = 0; i < ACH.length; i++) {
+    var a = ACH[i];
+    if (achUnlocked[a.id]) continue;
+    if (a.need()) {
+      achUnlocked[a.id] = true;
+      any = true;
+      banner('ACHIEVEMENT: ' + a.n, 15);
+      // award gems
+      gems += 5;
+      floatText(50, 66, '+5 GEMS', 6);
+    }
+  }
+  if (any) saveMeta();
+}
+function saveMeta() {
+  if (nativeCall) {
+    nativeCall('setGems', gems);
+    nativeCall('setPerk', 'perkDmg', perkDmg);
+    nativeCall('setPerk', 'perkHp', perkHp);
+    nativeCall('setPerk', 'perkCoins', perkCoins);
+    for (var i = 0; i < ACH.length; i++) {
+      if (achUnlocked[ACH[i].id]) nativeCall('setAch', ACH[i].id, true);
+    }
+  }
+}
+function loadMeta() {
+  if (nativeCall) {
+    gems = nativeCall('getGems') || 0;
+    perkDmg = nativeCall('getPerk', 'perkDmg') || 0;
+    perkHp = nativeCall('getPerk', 'perkHp') || 0;
+    perkCoins = nativeCall('getPerk', 'perkCoins') || 0;
+    perkLvl.dmg = perkDmg; perkLvl.hp = perkHp; perkLvl.coins = perkCoins;
+    for (var i = 0; i < ACH.length; i++) {
+      achUnlocked[ACH[i].id] = nativeCall('getAch', ACH[i].id) || false;
+    }
+  }
+}
 
 function dist(a, b) { return hypot(a.x - b.x, a.y - b.y); }
 function zoneOfRow(row) { return row < 5 ? 3 : row < 10 ? 2 : 1; }

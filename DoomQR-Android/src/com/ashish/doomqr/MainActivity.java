@@ -54,6 +54,11 @@ public class MainActivity extends Activity {
     private boolean pausedByLifecycle = false;
     private boolean pausedByFocus = false;
     private SharedPreferences prefs;
+    private static final String KEY_GEMS = "gems";
+    private static final String KEY_PERK_DMG = "perkDmg";
+    private static final String KEY_PERK_HP = "perkHp";
+    private static final String KEY_PERK_COINS = "perkCoins";
+    private static final String KEY_ACH_PREFIX = "ach_";
 
     private final AudioManager.OnAudioFocusChangeListener focusListener =
             new AudioManager.OnAudioFocusChangeListener() {
@@ -509,6 +514,64 @@ public class MainActivity extends Activity {
                 }
             } catch (Throwable ignored) {
             }
+        }
+
+        /* ---------- meta progression persistence ---------- */
+        @JavascriptInterface
+        public int getGems() {
+            return prefs.getInt(KEY_GEMS, 0);
+        }
+
+        @JavascriptInterface
+        public void setGems(final int value) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    prefs.edit().putInt(KEY_GEMS, Math.max(0, value)).apply();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public int getPerk(final String key) {
+            return prefs.getInt(key, 0);
+        }
+
+        @JavascriptInterface
+        public void setPerk(final String key, final int value) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    prefs.edit().putInt(key, Math.max(0, value)).apply();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean getAch(final String id) {
+            return prefs.getBoolean(KEY_ACH_PREFIX + id, false);
+        }
+
+        @JavascriptInterface
+        public void setAch(final String id, final boolean value) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    prefs.edit().putBoolean(KEY_ACH_PREFIX + id, value).apply();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void addGems(final int amount) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    int cur = prefs.getInt(KEY_GEMS, 0);
+                    prefs.edit().putInt(KEY_GEMS, cur + amount).apply();
+                    notifyMusic();
+                }
+            });
         }
     }
 

@@ -170,11 +170,86 @@ var towers = [], enemies = [], queue = [], projectiles = [];
 var particles = [], rings = [], texts = [], beams = [], arcs = [], flashes = [];
 var coins = 100, lives = 20, wave = 0, zonesUnlocked = 1, wingsUnlocked = 0, selected = 0, speed = 1, overcharge = 0;
 var townHalls = [];
-var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, gameOver = false, shake = 0;
+var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, gameOver = false, gameOverAwarded = false, shake = 0;
 var unlocked = TOWER_TYPES.map(function (t) { return t.unlock <= 1; });
 var bannerQueue = [], bannerText = '', bannerLife = 0, bannerColor = 7, lastMusicName = '';
 var DMG = [1, 1.7, 2.7, 4.2, 6.5];
 var MAX_LEVEL = 4;
+
+/* ---------------- meta progression (gems + perks + achievements) ---------------- */
+/* Gems are earned on game over and spent on permanent perks that survive runs. */
+var gems = 0, perkDmg = 0, perkHp = 0, perkCoins = 0;
+var PERK_COST_DMG = [25, 50, 100, 200, 400];
+var PERK_COST_HP = [20, 40, 80, 160, 320];
+var PERK_COST_COINS = [30, 60, 120, 240, 480];
+var perkLvl = { dmg: 0, hp: 0, coins: 0 };
+
+var ACH = [
+  { id: 'wave5',  n: 'FIVE WAVES',  d: 'Reach wave 5',  need: function(){ return wave >= 5; } },
+  { id: 'wave25', n: 'QUARTER CENTURY', d: 'Reach wave 25', need: function(){ return wave >= 25; } },
+  { id: 'wave50', n: 'HALF CENTURY', d: 'Reach wave 50', need: function(){ return wave >= 50; } },
+  { id: 'wave100',n: 'CENTURY',     d: 'Reach wave 100', need: function(){ return wave >= 100; } },
+  { id: 'tower10',n: 'BUILDER',     d: 'Build 10 towers', need: function(){ return towersBuilt >= 10; } },
+  { id: 'tower50',n: 'ARCHITECT',   d: 'Build 50 towers', need: function(){ return towersBuilt >= 50; } },
+  { id: 'kill100',n: 'SLAYER',      d: 'Kill 100 enemies', need: function(){ return enemiesKilled >= 100; } },
+  { id: 'kill500',n: 'SLAYER-X',    d: 'Kill 500 enemies', need: function(){ return enemiesKilled >= 500; } },
+  { id: 'gems50', n: 'GEM HOARDER', d: 'Own 50 gems', need: function(){ return gems >= 50; } },
+  { id: 'boss10', n: 'BOSS HUNTER', d: 'Down 10 bosses', need: function(){ return bossesKilled >= 10; } }
+];
+var achUnlocked = {};
+var towersBuilt = 0, enemiesKilled = 0, bossesKilled = 0;
+
+/* ---------------- combo / crit ---------------- */
+var combo = 0, comboTimer = 0, lastKillTime = 0;
+function perkMult(which) {
+  var l = perkLvl[which];
+  if (which === 'dmg') return 1 + perkDmg * 0.10 * l;
+  if (which === 'hp')  return 1 + perkHp * 0.15 * l;
+  if (which === 'coins') return 1 + perkCoins * 0.10 * l;
+  return 1;
+}
+var TARGET_MODES = ['FIRST','LAST','STRONG','WEAK','CLOSE'];
+function targetName(t) { return TARGET_MODES[t.mode] || TARGET_MODES[0]; }
+
+function checkAch() {
+  var any = false;
+  for (var i = 0; i < ACH.length; i++) {
+    var a = ACH[i];
+    if (achUnlocked[a.id]) continue;
+    if (a.need()) {
+      achUnlocked[a.id] = true;
+      any = true;
+      banner('ACHIEVEMENT: ' + a.n, 15);
+      // award gems
+      gems += 5;
+      floatText(50, 66, '+5 GEMS', 6);
+    }
+  }
+  if (any) saveMeta();
+}
+function saveMeta() {
+  if (nativeCall) {
+    nativeCall('setGems', gems);
+    nativeCall('setPerk', 'perkDmg', perkDmg);
+    nativeCall('setPerk', 'perkHp', perkHp);
+    nativeCall('setPerk', 'perkCoins', perkCoins);
+    for (var i = 0; i < ACH.length; i++) {
+      if (achUnlocked[ACH[i].id]) nativeCall('setAch', ACH[i].id, true);
+    }
+  }
+}
+function loadMeta() {
+  if (nativeCall) {
+    gems = nativeCall('getGems') || 0;
+    perkDmg = nativeCall('getPerk', 'perkDmg') || 0;
+    perkHp = nativeCall('getPerk', 'perkHp') || 0;
+    perkCoins = nativeCall('getPerk', 'perkCoins') || 0;
+    perkLvl.dmg = perkDmg; perkLvl.hp = perkHp; perkLvl.coins = perkCoins;
+    for (var i = 0; i < ACH.length; i++) {
+      achUnlocked[ACH[i].id] = nativeCall('getAch', ACH[i].id) || false;
+    }
+  }
+}
 
 function dist(a, b) { return hypot(a.x - b.x, a.y - b.y); }
 function zoneOfRow(row) { return row < 5 ? 3 : row < 10 ? 2 : 1; }
@@ -301,9 +376,17 @@ function spawnEnemy(type) {
 function kill(e) {
   if (e.dead) return;
   e.dead = true; e.hp = 0;
+  enemiesKilled++;
+  if (e.def.hp > 99) bossesKilled++;
+  var now = Date.now();
+  if (now - lastKillTime < 1200) { combo++; comboTimer = 1.5; }
+  else { combo = 1; comboTimer = 1.5; }
+  lastKillTime = now;
   var reward = e.def.reward;
-  coins += reward;
-  floatText(e.x, e.y - 4, '+' + reward, 6);
+  var comboBonus = max(0, combo - 1);
+  var total = reward + comboBonus;
+  coins += total;
+  floatText(e.x, e.y - 4, '+' + total + (comboBonus ? ' x' + combo : ''), comboBonus ? 13 : 6);
   burst(e.x, e.y, e.def.pal, e.def.hp > 99 ? 30 : 8, 30);
   if (e.def.hp > 99) { shake = 8; ring(e.x, e.y, 14, 19); }
 }
@@ -314,6 +397,7 @@ function hit(e, amount, opts) {
   var dmg = opts.ignoreArmor ? amount : max(1, amount - e.armor);
   e.hp -= dmg;
   e.flash = .08;
+  if (opts.crit) floatText(e.x, e.y - 6, 'CRIT', 7);
   if (opts.slow) { e.slowTimer = max(e.slowTimer, 1.5); e.slowMul = min(e.slowMul, opts.slow); }
   if (opts.burn) { e.burnTimer = max(e.burnTimer, 3); e.burnDps = max(e.burnDps, opts.burn); }
   if (opts.poison) { e.poisonTimer = max(e.poisonTimer, 5); e.poisonDps = max(e.poisonDps, opts.poison); }
@@ -328,6 +412,14 @@ function leak(e) {
   shake = 6;
   floatText(basePos[0], basePos[1] - 8, '-' + cost, 19);
   burst(basePos[0], basePos[1], [19, 5, 6], 12, 30);
+  if (lives <= 0 && !gameOverAwarded) {
+    gameOverAwarded = true;
+    var g = max(1, floor(wave / 2) + 1);
+    gems += g;
+    floatText(basePos[0], basePos[1] - 16, '+ ' + g + ' GEMS', 13);
+    saveMeta();
+    banner('RUN OVER - ' + g + ' GEMS', 19);
+  }
   if (lives <= 0) gameOver = true;
 }
 
@@ -341,17 +433,18 @@ function damageTower(t, amount) {
   ring(t.x, t.y, 7, 19);
   if (t.hp <= 0) dismantleTower(t);
 }
-function dismantleTower(t) {
+function dismantleTower(t, refund) {
   var idx = t.row * 10 + t.col;
-  var refund = floor(TOWER_TYPES[t.type].cost * .5);
-  coins += refund;
-  floatText(t.x, t.y - 14, '+' + refund, 6);
+  if (typeof refund === 'number' && refund > 0) {
+    coins += refund;
+    floatText(t.x, t.y - 14, '+' + refund, 6);
+  }
   burst(t.x, t.y, [6, 7, 8], 16, 30);
   ring(t.x, t.y, 10, 6);
   grid[idx] = 0;
   delete towerGrid[idx];
   towers = towers.filter(function (tt) { return tt !== t; });
-  banner('TOWER DISMANTLED', 19);
+  banner(refund ? 'TOWER SOLD' : 'TOWER DISMANTLED', refund ? 6 : 19);
 }
 function targetY(p) { return p.target && !p.target.dead ? p.target.y : p.ty; }
 function landMissile(p) {
@@ -359,7 +452,7 @@ function landMissile(p) {
   for (j = 0; j < enemies.length; j++) {
     e = enemies[j];
     if (e.dead || (e.air && !p.air)) continue;
-    if (hypot(e.x - p.tx, e.y - p.ty) <= p.splash) hit(e, p.dmg, {});
+    if (hypot(e.x - p.tx, e.y - p.ty) <= p.splash) hit(e, p.dmg, { crit: p.crit });
   }
   ring(p.tx, p.ty, p.splash, p.color);
   burst(p.tx, p.ty, [p.color, 7], 8, 28);
@@ -367,12 +460,12 @@ function landMissile(p) {
   // meteor impact flash
   if (p.arc === 2) { flash(p.tx - 6, p.ty - 6, 12, 12, '#ffe'); shake = max(shake, 5); }
 }
-function fire(t, def, target, dmg, range) {
+function fire(t, def, target, dmg, range, crit) {
   var i, e, list, last, used;
   if (def.kind === 'proj') {
     projectiles.push({
       x: t.x, y: t.y - 3, target: target, tx: target.x, ty: target.y, speed: def.ps,
-      dmg: dmg, splash: def.splash, color: def.pc, air: def.air, life: 2.5, arc: 0
+      dmg: dmg, splash: def.splash, color: def.pc, air: def.air, life: 2.5, arc: 0, crit: !!crit
     });
     ring(t.x, t.y, 4, def.pc);
     return;
@@ -456,18 +549,39 @@ function updateTowers(dt) {
     var t = towers[i], def = TOWER_TYPES[t.type], range = def.range + 4 * t.level;
     t.cd -= dt; t.flash -= dt;
     if (t.cd > 0) continue;
-    var target = null, j, e;
-    for (j = 0; j < enemies.length; j++) {
-      e = enemies[j];
-      if (e.dead || (e.air && !def.air)) continue;
-      if (dist(t, e) > range) continue;
-      if (!target || e.prog > target.prog) target = e;
-    }
+    var target = pickTarget(t, def, range);
     if (!target) continue;
     t.cd = def.cd * (1 - .12 * t.level);
     t.flash = .08;
-    fire(t, def, target, def.dmg * DMG[t.level] * (1 + overcharge), range);
+    var dmg = def.dmg * DMG[t.level] * (1 + overcharge) * perkMult('dmg');
+    // critical hit chance grows with tower level
+    var crit = rand() < (0.05 + 0.06 * t.level);
+    if (crit) dmg *= 2;
+    fire(t, def, target, dmg, range, crit);
   }
+}
+
+function pickTarget(t, def, range) {
+  var best = null, j, e, d;
+  var mode = t.mode || 0;
+  for (j = 0; j < enemies.length; j++) {
+    e = enemies[j];
+    if (e.dead || (e.air && !def.air)) continue;
+    d = dist(t, e);
+    if (d > range) continue;
+    var take = false;
+    if (!best) take = true;
+    else {
+      var bd = dist(t, best);
+      if (mode === 0) take = e.prog > best.prog;                 // FIRST (furthest along)
+      else if (mode === 1) take = e.prog < best.prog;            // LAST
+      else if (mode === 2) take = e.hp > best.hp;                // STRONG
+      else if (mode === 3) take = e.hp < best.hp;                // WEAK
+      else if (mode === 4) take = d < bd;                        // CLOSE
+    }
+    if (take) best = e;
+  }
+  return best;
 }
 
 function updateEnemies(dt) {
@@ -880,6 +994,7 @@ function drawEffects() {
 /* ---------------- HUD, cards, utility ---------------- */
 var towerGrid = {}, preview = null;
 var musicOpen = false, paused = false, lastTime = 0, dtGlobal = 0;
+var perkOpen = false;
 
 function drawHUD() {
   fill(screen, 0, 0, 100, 12, 1);
@@ -887,6 +1002,7 @@ function drawHUD() {
   text('L' + lives, 17, 3, 7);
   text('C' + coins, 50, 3, 7);
   text('W' + wave, 83, 3, 7);
+  text('G' + gems, 83, 10, 13);
 }
 function drawCards(now) {
   for (var i = 0; i < 15; i++) {
@@ -1002,6 +1118,48 @@ function drawMusicPanel() {
   panelButton(MB.close, 'CLOSE', 8);
   text('TRACK LOOPS', 50, MP.y + 94, 3);
 }
+var PP = { x: 6, y: 40, w: 88, h: 155 };
+var PB = {
+  dmg: { x: 12, y: 72, w: 30, h: 10 },
+  hp:  { x: 52, y: 72, w: 30, h: 10 },
+  coins:{ x: 12, y: 96, w: 30, h: 10 },
+  close:{ x: 52, y: 132, w: 30, h: 10 }
+};
+function drawPerkShop() {
+  screen.globalAlpha = .75;
+  fill(screen, 0, 0, 100, 238, 1);
+  screen.globalAlpha = 1;
+  fill(screen, PP.x, PP.y, PP.w, PP.h, 2);
+  fill(screen, PP.x, PP.y, PP.w, 1, 7);
+  fill(screen, PP.x, PP.y + PP.h - 1, PP.w, 1, 3);
+  text('PERKS', 50, PP.y + 6, 7, 2);
+  text('GEMS ' + gems, 50, PP.y + 15, 13);
+  // Dmg
+  fill(screen, PB.dmg.x, PB.dmg.y, PB.dmg.w, PB.dmg.h, 1);
+  text('DMG+' + perkLvl.dmg, PB.dmg.x + 15, PB.dmg.y + 3, 7);
+  var cd = perkLvl.dmg < 5 ? PERK_COST_DMG[perkLvl.dmg] : 0;
+  text(cd ? cd : 'MAX', PB.dmg.x + 15, PB.dmg.y + 10, gems >= cd ? 7 : 3);
+  // Hp
+  fill(screen, PB.hp.x, PB.hp.y, PB.hp.w, PB.hp.h, 1);
+  text('HP+' + perkLvl.hp, PB.hp.x + 15, PB.hp.y + 3, 7);
+  var ch = perkLvl.hp < 5 ? PERK_COST_HP[perkLvl.hp] : 0;
+  text(ch ? ch : 'MAX', PB.hp.x + 15, PB.hp.y + 10, gems >= ch ? 7 : 3);
+  // Coins
+  fill(screen, PB.coins.x, PB.coins.y, PB.coins.w, PB.coins.h, 1);
+  text('C$+' + perkLvl.coins, PB.coins.x + 15, PB.coins.y + 3, 7);
+  var cc = perkLvl.coins < 5 ? PERK_COST_COINS[perkLvl.coins] : 0;
+  text(cc ? cc : 'MAX', PB.coins.x + 15, PB.coins.y + 10, gems >= cc ? 7 : 3);
+  fill(screen, PB.close.x, PB.close.y, PB.close.w, PB.close.h, 1);
+  text('CLOSE', PB.close.x + 15, PB.close.y + 3, 8);
+  text('PERMANENT UPGRADES', 50, PP.y + 120, 3);
+  text('SURVIVE RUNS', 50, PP.y + 128, 3);
+}
+function drawCombo() {
+  if (combo < 2 || comboTimer <= 0) return;
+  screen.globalAlpha = min(1, comboTimer);
+  text('COMBO x' + combo, 50, 142, 13, 2);
+  screen.globalAlpha = 1;
+}
 function drawGameOver() {
   screen.globalAlpha = .84;
   fill(screen, 0, 0, 100, 238, 1);
@@ -1034,10 +1192,32 @@ function render(now) {
   drawBanner();
   if (paused) drawPause();
   if (musicOpen) drawMusicPanel();
+  if (perkOpen) drawPerkShop();
+  drawCombo();
   if (gameOver) drawGameOver();
 }
 
 /* ---------------- input ---------------- */
+function handlePerkClick(x, y) {
+  if (!inRect(PP, x, y)) { perkOpen = false; return; }
+  if (inRect(PB.dmg, x, y)) buyPerk('dmg');
+  else if (inRect(PB.hp, x, y)) buyPerk('hp');
+  else if (inRect(PB.coins, x, y)) buyPerk('coins');
+  else if (inRect(PB.close, x, y)) perkOpen = false;
+}
+function buyPerk(which) {
+  var lvl = perkLvl[which];
+  if (lvl >= 5) { banner('PERK MAXED', 19); return; }
+  var cost = which === 'dmg' ? PERK_COST_DMG[lvl] :
+             which === 'hp'  ? PERK_COST_HP[lvl] : PERK_COST_COINS[lvl];
+  if (gems < cost) { banner('NEED ' + cost + ' GEMS', 19); return; }
+  gems -= cost;
+  perkLvl[which]++;
+  if (which === 'dmg') perkDmg++; else if (which === 'hp') perkHp++; else perkCoins++;
+  saveMeta();
+  banner('PERK UP: ' + which.toUpperCase(), 13);
+  burst(50, 100, [6, 7, 13], 14, 30);
+}
 function handleMusicClick(x, y) {
   if (!inRect(MP, x, y)) { musicOpen = false; return; }
   if (inRect(MB.pick, x, y)) pickMusic();
@@ -1060,13 +1240,15 @@ function buildTower(row, col, x, y) {
   var def = TOWER_TYPES[selected];
   if (coins < def.cost) { floatText(x, y, 'NEED ' + def.cost, 3); return; }
   var t = {
-    type: selected, level: 0, x: col * 10 + 5, y: row * 10 + 17,
+    type: selected, level: 0, mode: 0, spent: 0, x: col * 10 + 5, y: row * 10 + 17,
     cd: 0, flash: 0, row: row, col: col
   };
-  t.hp = def.hp;
+  t.hp = def.hp * perkMult('hp');
   towers.push(t);
   towerGrid[row * 10 + col] = t;
   grid[row * 10 + col] = 5;
+  towersBuilt++;
+  checkAch();
   coins -= def.cost;
   floatText(t.x, t.y - 6, '-' + def.cost, 3);
   ring(t.x, t.y, 6, def.pc);
@@ -1078,7 +1260,9 @@ function upgradeTower(t) {
   var cost = floor(def.cost * (t.level + 1) * .8);
   if (coins < cost) { floatText(t.x, t.y - 8, 'NEED ' + cost, 3); return; }
   coins -= cost;
+  t.spent += cost;
   t.level++;
+  t.hp = def.hp * perkMult('hp') * (1 + 0.5 * t.level);
   floatText(t.x, t.y - 8, 'LV' + (t.level + 1), 6);
   ring(t.x, t.y, 8 + 2 * t.level, 7);
   burst(t.x, t.y, [6, 7, 8], 14, 26);
@@ -1090,6 +1274,8 @@ function pointerUp(e) {
   var y = (e.clientY - r.top) * H / r.height;
   e.preventDefault();
   if (gameOver) { location.reload(); return; }
+  if (perkOpen) { handlePerkClick(x, y); return; }
+  if (y < 12 && x >= 70) { perkOpen = !perkOpen; musicOpen = false; return; }
   if (musicOpen) { handleMusicClick(x, y); return; }
   if (y >= UTIL_TOP) {
     if (x < 25) {
@@ -1126,7 +1312,16 @@ function pointerUp(e) {
   if (row < 0 || row > 14 || col < 0 || col > 9) return;
   var cell = row * 10 + col;
   var t = towerGrid[cell];
-  if (t) { upgradeTower(t); return; }
+  if (t) {
+    if (t.level >= MAX_LEVEL) {
+      // max-level tap cycles targeting mode
+      t.mode = (t.mode + 1) % 5;
+      banner('TARGET: ' + targetName(t), 7);
+    } else {
+      upgradeTower(t);
+    }
+    return;
+  }
   if (grid[cell] !== 0) { floatText(x, y, 'BLOCKED', 3); return; }
   if (!canBuild(row, col)) {
     var need = col <= 1 ? 3 : col >= 8 ? 6 : zoneOfRow(row) === 2 ? 3 : 6;
@@ -1143,9 +1338,10 @@ function frame(now) {
   var dt = lastTime ? min(.05, (now - lastTime) / 1000) : .016;
   lastTime = now;
   dtGlobal = dt;
-  if (!paused && !musicOpen && !gameOver) {
+  if (!paused && !musicOpen && !gameOver && !perkOpen) {
     for (var s = 0; s < speed; s++) update(dt);
     updateBanner(dt);
+    if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 0; }
     if (preview) {
       preview.life -= dt;
       if (preview.life <= 0) preview = null;
@@ -1170,6 +1366,7 @@ window.__grim = {
       zones: zonesUnlocked, wings: wingsUnlocked, towers: towers.length,
       enemies: enemies.length, queue: queue.length, waveActive: waveActive,
       unlocked: unlocked.slice(), musicOpen: musicOpen,
+      gems: gems, perk: perkLvl, combo: combo,
       music: { playing: music.playing, muted: music.muted, name: music.name, volume: music.volume }
     };
   },
@@ -1196,6 +1393,19 @@ window.__grim = {
   gridAt: function (row, col) {
     return { grid: grid[row * 10 + col], tower: !!towerGrid[row * 10 + col], can: canBuild(row, col) };
   },
+  findBuildable: function () {
+    for (var row = 10; row < 15; row++) for (var col = 2; col < 8; col++) {
+      if (grid[row * 10 + col] === 0 && !towerGrid[row * 10 + col] && canBuild(row, col)) return [row, col];
+    }
+    return null;
+  },
+  giveGems: function (n) { gems += n; saveMeta(); },
+  givePerk: function (which) {
+    if (perkLvl[which] >= 5) return;
+    perkLvl[which]++;
+    if (which === 'dmg') perkDmg++; else if (which === 'hp') perkHp++; else perkCoins++;
+    saveMeta();
+  },
   spawn: function (type) { spawnEnemy(type); },
   start: function () { if (!waveActive) startWave(); },
   clear: function () { enemies = []; queue = []; waveActive = false; nextWaveTimer = 0; },
@@ -1206,6 +1416,7 @@ window.__grim = {
 banner('TAP CARD + GRASS', 8);
 banner('ZONE 2 WAVE 3', 3);
 refreshMusic();
+loadMeta();
 requestAnimationFrame(frame);
 
 })();
