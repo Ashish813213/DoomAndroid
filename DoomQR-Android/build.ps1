@@ -9,7 +9,6 @@ $javac = Join-Path (Split-Path (Split-Path $java)) 'bin\javac.exe'
 $keytool = Join-Path (Split-Path (Split-Path $java)) 'bin\keytool.exe'
 
 New-Item -ItemType Directory -Force -Path $work | Out-Null
-Set-Location $work
 
 Write-Host '--- compiling resources ---'
 & "$bt\aapt2.exe" compile --dir "$root\res" -o "$work\res.zip"
@@ -43,8 +42,8 @@ Write-Host '--- signing ---'
 if (-not (Test-Path "$work\debug.jks")) {
   & $keytool -genkeypair -keystore "$work\debug.jks" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
 }
-& "$bt\apksigner.bat" sign --ks "$work\debug.jks" --ks-pass pass:android --key-pass pass:android --out "$root\DOOMQR.apk" "$work\aligned.apk"
+& "$bt\apksigner.bat" sign --ks "$work\debug.jks" --ks-pass pass:android --key-pass pass:android --out "$root\GRIMHOLD.apk" "$work\aligned.apk"
 if ($LASTEXITCODE) { throw 'apksigner failed' }
 
-Write-Host "DONE: $root\DOOMQR.apk"
-Get-Item "$root\DOOMQR.apk" | Select-Object FullName, Length
+Write-Host "DONE: $root\GRIMHOLD.apk"
+Get-Item "$root\GRIMHOLD.apk" | Select-Object FullName, Length
