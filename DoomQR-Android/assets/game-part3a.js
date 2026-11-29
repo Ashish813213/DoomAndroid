@@ -245,6 +245,27 @@ function drawProjectiles() {
     if (p.splash > 15) fill(screen, p.x - 2, p.y - 2, 4, 4, p.color === 19 ? 5 : 3);
   }
 }
+function drawSpells() {
+  for (var i = 0; i < spells.length; i++) {
+    var s = spells[i];
+    var bob = Math.sin(s.bob) * 2;
+    var ex = s.x - 6, ey = MAP_Y + s.y - 6 + bob;
+    // pulse glow
+    var glow = 6 + Math.sin(Date.now() / 100) * 3;
+    fill(screen, s.x - glow / 2, MAP_Y + s.y - glow / 2 + bob, glow, glow, s.color === 21 ? 21 : s.color === 13 ? 13 : 6);
+    fill(screen, ex, ey, 12, 12, 1);
+    fill(screen, ex + 1, ey + 1, 10, 10, s.color);
+    text(s.icon, s.x, MAP_Y + s.y + 3 + bob, 7, 1);
+  }
+  // rage active indicator
+  if (spellActive) {
+    var pct = (spellActive.endTime - Date.now()) / 8000;
+    if (pct > 0) {
+      fill(screen, 0, 206, 100 * pct, 4, 6);
+      text('RAGE ' + Math.ceil(pct * 8) + 'S', 50, 212, 6);
+    }
+  }
+}
 function drawEffects() {
   var i, e;
   for (i = 0; i < particles.length; i++) {

@@ -102,6 +102,33 @@ function drawPause() {
   text('TAP PAUSE TO RESUME', 50, 114, 7);
   text('L' + lives + '  C' + coins + '  W' + wave, 50, 130, 7);
 }
+function drawSpellPopup() {
+  if (!spellPopup) return;
+  screen.globalAlpha = .82;
+  fill(screen, 0, 0, 100, 238, 1);
+  screen.globalAlpha = 1;
+  var sp = SPELLS[spellPopup.type];
+  fill(screen, 12, 84, 76, 46, 2);
+  fill(screen, 12, 84, 76, 1, sp.color);
+  fill(screen, 12, 130, 76, 1, 3);
+  fill(screen, 12, 84, 1, 46, sp.color);
+  fill(screen, 88, 84, 1, 46, 3);
+  text(spellPopup.title, 50, 93, sp.color, 2);
+  text('NEW SPELL', 50, 101, 7);
+  // description wrapped at ~18 chars per line
+  var desc = spellPopup.text;
+  var lines = [];
+  while (desc.length > 18) {
+    var cut = desc.lastIndexOf(' ', 18);
+    if (cut < 0) cut = 18;
+    lines.push(desc.slice(0, cut));
+    desc = desc.slice(cut + 1);
+  }
+  lines.push(desc);
+  var y = 110;
+  for (var l = 0; l < lines.length; l++) text(lines[l], 50, y + l * 7, 8);
+  text('TAP TO ACTIVATE', 50, 110 + lines.length * 7 + 6, 3);
+}
 function drawMusicPanel() {
   screen.globalAlpha = .74;
   fill(screen, 0, 0, 100, 238, 1);
@@ -188,6 +215,7 @@ function render(now) {
   drawTownHalls();
   drawBuildHints();
   drawTowers();
+  drawSpells();
   drawEnemies(now);
   drawProjectiles();
   drawEffects();
@@ -200,6 +228,7 @@ function render(now) {
   if (paused) drawPause();
   if (musicOpen) drawMusicPanel();
   if (perkOpen) drawPerkShop();
+  if (spellPopup) drawSpellPopup();
   drawCombo();
   if (gameOver) drawGameOver();
 }
@@ -260,6 +289,7 @@ function buildTower(row, col, x, y) {
   floatText(t.x, t.y - 6, '-' + def.cost, 3);
   ring(t.x, t.y, 6, def.pc);
   burst(t.x, t.y, [def.pc, 7], 10, 26);
+  sfxBuild();
 }
 function upgradeTower(t) {
   var def = TOWER_TYPES[t.type];
@@ -274,6 +304,7 @@ function upgradeTower(t) {
   ring(t.x, t.y, 8 + 2 * t.level, 7);
   burst(t.x, t.y, [6, 7, 8], 14, 26);
   preview = { x: t.x, y: t.y, range: def.range + 4 * t.level, life: 1.6 };
+  sfxUpgrade();
 }
 function pointerUp(e) {
   var r = cv.getBoundingClientRect();
@@ -281,6 +312,11 @@ function pointerUp(e) {
   var y = (e.clientY - r.top) * H / r.height;
   e.preventDefault();
   if (gameOver) { location.reload(); return; }
+  if (spellPopup) {
+    applySpell(spellPopup.type);
+    spellPopup = null;
+    return;
+  }
   if (perkOpen) { handlePerkClick(x, y); return; }
   if (y < 12 && x >= 70) { perkOpen = !perkOpen; musicOpen = false; return; }
   if (musicOpen) { handleMusicClick(x, y); return; }
@@ -314,6 +350,17 @@ function pointerUp(e) {
     }
     selected = idx;
     return;
+  }
+  // tap a spell orb on the map
+  if (y >= MAP_Y && y < MAP_Y + 150) {
+    for (var si = 0; si < spells.length; si++) {
+      var sb = spells[si];
+      if (sb.taken) continue;
+      if (hypot(x - sb.x, y - (MAP_Y + sb.y)) < 10) {
+        activateSpell(sb.type);
+        return;
+      }
+    }
   }
   var row = floor((y - MAP_Y) / 10), col = floor(x / 10);
   if (row < 0 || row > 14 || col < 0 || col > 9) return;

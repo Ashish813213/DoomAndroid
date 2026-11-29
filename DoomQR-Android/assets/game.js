@@ -176,6 +176,121 @@ var bannerQueue = [], bannerText = '', bannerLife = 0, bannerColor = 7, lastMusi
 var DMG = [1, 1.7, 2.7, 4.2, 6.5];
 var MAX_LEVEL = 4;
 
+/* ---------------- procedural sound effects (Web Audio, no files needed) ---------------- */
+var sfxCtx = null, sfxOn = true;
+function sfx() {
+  if (!sfxCtx) {
+    try { sfxCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    catch (e) { sfxCtx = false; }
+  }
+  return sfxCtx;
+}
+function sfxTone(freq, type, dur, vol, when) {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = when || ctx.currentTime;
+  var osc = ctx.createOscillator();
+  var g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol || 0.12, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  osc.connect(g);
+  g.connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + dur);
+}
+function sfxNoise(dur, vol, when) {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = when || ctx.currentTime;
+  var bufSize = ctx.sampleRate * dur;
+  var buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+  var data = buf.getChannelData(0);
+  for (var i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (vol || 0.08);
+  var noise = ctx.createBufferSource();
+  noise.buffer = buf;
+  var g = ctx.createGain();
+  g.gain.setValueAtTime(1, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  noise.connect(g);
+  g.connect(ctx.destination);
+  noise.start(t);
+  noise.stop(t + dur);
+}
+function sfxVibrate(ms) {
+  try { if (window.Android && typeof window.Android.vibrate === 'function') window.Android.vibrate(ms); }
+  catch (e) {}
+  // browser fallback: vibrate API
+  try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
+}
+
+/* Tower fire sounds (pitch varies by tower) */
+function sfxTower(def) {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  var base = def.pc * 28 + 110; // pc is palette color -> pseudo-random pitch
+  if (def.kind === 'mortar') { sfxTone(base * 0.5, 'triangle', 0.12, 0.15, t); sfxVibrate(30); }
+  else if (def.kind === 'meteor') { sfxTone(base * 0.4, 'sawtooth', 0.2, 0.18, t); sfxVibrate(35); }
+  else if (def.kind === 'quake') { sfxTone(base * 0.3, 'square', 0.18, 0.16, t); sfxVibrate(25); }
+  else if (def.kind === 'beam') { sfxTone(900, 'sine', 0.06, 0.09, t); }
+  else if (def.kind === 'chain') { sfxTone(1100, 'sine', 0.05, 0.09, t); }
+  else { sfxTone(base, 'square', 0.05, 0.1, t); }
+}
+
+/* Enemy / impact sounds */
+function sfxEnemyHit() {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  sfxTone(180 + Math.random() * 60, 'square', 0.07, 0.1, t);
+}
+function sfxEnemyDie(boss) {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  if (boss) { sfxNoise(0.35, 0.16, t); sfxTone(90, 'sawtooth', 0.5, 0.14, t); sfxVibrate(40); }
+  else { sfxNoise(0.18, 0.11, t); sfxTone(140, 'square', 0.12, 0.1, t); }
+}
+function sfxMortarLand() {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  sfxNoise(0.4, 0.18, t);
+  sfxTone(60, 'sawtooth', 0.6, 0.16, t);
+  sfxVibrate(45);
+}
+function sfxBuild() {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  sfxTone(700, 'sine', 0.06, 0.09, t);
+  sfxTone(1000, 'sine', 0.06, 0.09, t + 0.04);
+}
+function sfxUpgrade() {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  sfxTone(900, 'sine', 0.08, 0.1, t);
+  sfxTone(1300, 'sine', 0.12, 0.1, t + 0.08);
+}
+function sfxWaveStart() {
+  if (!sfxOn) return;
+  var ctx = sfx();
+  if (!ctx) return;
+  var t = ctx.currentTime;
+  [220, 270, 330, 440].forEach(function (f, i) { sfxTone(f, 'square', 0.12, 0.09, t + i * 0.07); });
+}
+
 /* ---------------- meta progression (gems + perks + achievements) ---------------- */
 /* Gems are earned on game over and spent on permanent perks that survive runs. */
 var gems = 0, perkDmg = 0, perkHp = 0, perkCoins = 0;
@@ -201,6 +316,82 @@ var towersBuilt = 0, enemiesKilled = 0, bossesKilled = 0;
 
 /* ---------------- combo / crit ---------------- */
 var combo = 0, comboTimer = 0, lastKillTime = 0;
+
+/* ---------------- spells (lightning / heal / rage) ---------------- */
+/* Spell orbs drop from bosses after wave 20. Tap an orb to activate. */
+var SPELLS = {
+  lightning: { n: 'LIGHTNING', d: 'Chain bolts strike all enemies for heavy damage.', color: 21, icon: 'L' },
+  heal:      { n: 'HEAL',      d: 'Restore 3 lives and a little health to all towers.', color: 13, icon: 'H' },
+  rage:      { n: 'RAGE',      d: 'All towers fire 2x faster for 8 seconds.', color: 6, icon: 'R' }
+};
+var spells = [];            // active spell orbs on the map
+var spellTutShown = {};     // first-time popup per spell type
+var spellActive = null;     // {type, endTime}
+var spellOrbSprite = null;
+
+function spawnSpell(x, y) {
+  if (wave < 20) return;
+  var types = Object.keys(SPELLS);
+  var type = types[Math.random() * types.length | 0];
+  spells.push({ type: type, x: x, y: y, life: 12, bob: Math.random() * 6.28, taken: false });
+}
+function activateSpell(type) {
+  var s = SPELLS[type];
+  if (!s) return;
+  // first-time popup knowledge dialog
+  if (!spellTutShown[type]) {
+    spellTutShown[type] = true;
+    spellPopup = { type: type, title: s.n, text: s.d };
+    return; // wait for user to dismiss, then apply
+  }
+  applySpell(type);
+}
+function applySpell(type) {
+  var now = Date.now();
+  if (type === 'lightning') {
+    var dmg = 12 + wave;
+    for (var i = 0; i < enemies.length; i++) {
+      var e = enemies[i];
+      if (e.dead) continue;
+      hit(e, dmg, {});
+      beam(e.x, e.y, e.x, e.y - 16, 21);
+    }
+    shake = max(shake, 3);
+    burst(50, MAP_Y + 60, [21, 22, 7], 20, 40);
+    sfxNoise(0.3, 0.14);
+  } else if (type === 'heal') {
+    lives = min(30, lives + 3);
+    for (var i = 0; i < towers.length; i++) {
+      var t = towers[i];
+      t.hp = min(TOWER_TYPES[t.type].hp * perkMult('hp') * (1 + 0.5 * t.level), t.hp + 15);
+    }
+    burst(50, MAP_Y + 60, [13, 14, 7], 20, 40);
+    sfxTone(600, 'sine', 0.2, 0.12);
+    sfxTone(900, 'sine', 0.2, 0.12, 0.15);
+  } else if (type === 'rage') {
+    spellActive = { type: 'rage', endTime: now + 8000 };
+    burst(50, MAP_Y + 60, [6, 7, 21], 20, 40);
+    sfxTone(150, 'sawtooth', 0.3, 0.14);
+    sfxTone(220, 'sawtooth', 0.3, 0.14, 0.12);
+  }
+}
+function updateSpells(dt) {
+  for (var i = 0; i < spells.length; i++) {
+    var s = spells[i];
+    if (s.taken) continue;
+    s.bob += dt * 6;
+    s.life -= dt;
+    if (s.life <= 0) s.taken = true;
+  }
+  spells = spells.filter(function (s) { return !s.taken && s.life > 0; });
+  // rage expiry
+  if (spellActive && Date.now() > spellActive.endTime) spellActive = null;
+}
+function spellRageMult() {
+  return spellActive && spellActive.type === 'rage' ? 0.5 : 1;
+}
+
+var spellPopup = null;
 function perkMult(which) {
   var l = perkLvl[which];
   if (which === 'dmg') return 1 + perkDmg * 0.10 * l;
@@ -351,6 +542,7 @@ function startWave() {
   }
   if (wave % 5 === 0) queue.push(wave % 10 === 0 ? 6 : 3);
   waveActive = true; nextWaveTimer = -1; spawnTimer = 0;
+  sfxWaveStart();
   banner('WAVE ' + wave + (wave % 5 === 0 ? ' BOSS' : ''), wave % 5 === 0 ? 19 : 7);
   if (wave === 1) banner('TAP CARD THEN GRASS', 7);
 }
@@ -378,6 +570,8 @@ function kill(e) {
   e.dead = true; e.hp = 0;
   enemiesKilled++;
   if (e.def.hp > 99) bossesKilled++;
+  sfxEnemyDie(e.def.hp > 99);
+  if (e.def.hp > 99 && wave >= 20) spawnSpell(e.x, e.y);
   var now = Date.now();
   if (now - lastKillTime < 1200) { combo++; comboTimer = 1.5; }
   else { combo = 1; comboTimer = 1.5; }
@@ -397,6 +591,7 @@ function hit(e, amount, opts) {
   var dmg = opts.ignoreArmor ? amount : max(1, amount - e.armor);
   e.hp -= dmg;
   e.flash = .08;
+  sfxEnemyHit();
   if (opts.crit) floatText(e.x, e.y - 6, 'CRIT', 7);
   if (opts.slow) { e.slowTimer = max(e.slowTimer, 1.5); e.slowMul = min(e.slowMul, opts.slow); }
   if (opts.burn) { e.burnTimer = max(e.burnTimer, 3); e.burnDps = max(e.burnDps, opts.burn); }
@@ -457,10 +652,13 @@ function landMissile(p) {
   ring(p.tx, p.ty, p.splash, p.color);
   burst(p.tx, p.ty, [p.color, 7], 8, 28);
   if (p.splash >= 20) shake = max(shake, 4);
+  // mortar hit: boom + vibration
+  if (p.arc === 1) { sfxMortarLand(); sfxVibrate(50); }
   // meteor impact flash
   if (p.arc === 2) { flash(p.tx - 6, p.ty - 6, 12, 12, '#ffe'); shake = max(shake, 5); }
 }
 function fire(t, def, target, dmg, range, crit) {
+  sfxTower(def);
   var i, e, list, last, used;
   if (def.kind === 'proj') {
     projectiles.push({
@@ -551,7 +749,7 @@ function updateTowers(dt) {
     if (t.cd > 0) continue;
     var target = pickTarget(t, def, range);
     if (!target) continue;
-    t.cd = def.cd * (1 - .12 * t.level);
+    t.cd = def.cd * (1 - .12 * t.level) * spellRageMult();
     t.flash = .08;
     var dmg = def.dmg * DMG[t.level] * (1 + overcharge) * perkMult('dmg');
     // critical hit chance grows with tower level
@@ -706,6 +904,7 @@ function update(dt) {
   updateTowers(dt);
   updateEnemies(dt);
   updateProjectiles(dt);
+  updateSpells(dt);
   updateEffects(dt);
 }
 
@@ -956,6 +1155,27 @@ function drawProjectiles() {
     if (p.splash > 15) fill(screen, p.x - 2, p.y - 2, 4, 4, p.color === 19 ? 5 : 3);
   }
 }
+function drawSpells() {
+  for (var i = 0; i < spells.length; i++) {
+    var s = spells[i];
+    var bob = Math.sin(s.bob) * 2;
+    var ex = s.x - 6, ey = MAP_Y + s.y - 6 + bob;
+    // pulse glow
+    var glow = 6 + Math.sin(Date.now() / 100) * 3;
+    fill(screen, s.x - glow / 2, MAP_Y + s.y - glow / 2 + bob, glow, glow, s.color === 21 ? 21 : s.color === 13 ? 13 : 6);
+    fill(screen, ex, ey, 12, 12, 1);
+    fill(screen, ex + 1, ey + 1, 10, 10, s.color);
+    text(s.icon, s.x, MAP_Y + s.y + 3 + bob, 7, 1);
+  }
+  // rage active indicator
+  if (spellActive) {
+    var pct = (spellActive.endTime - Date.now()) / 8000;
+    if (pct > 0) {
+      fill(screen, 0, 206, 100 * pct, 4, 6);
+      text('RAGE ' + Math.ceil(pct * 8) + 'S', 50, 212, 6);
+    }
+  }
+}
 function drawEffects() {
   var i, e;
   for (i = 0; i < particles.length; i++) {
@@ -1095,6 +1315,33 @@ function drawPause() {
   text('TAP PAUSE TO RESUME', 50, 114, 7);
   text('L' + lives + '  C' + coins + '  W' + wave, 50, 130, 7);
 }
+function drawSpellPopup() {
+  if (!spellPopup) return;
+  screen.globalAlpha = .82;
+  fill(screen, 0, 0, 100, 238, 1);
+  screen.globalAlpha = 1;
+  var sp = SPELLS[spellPopup.type];
+  fill(screen, 12, 84, 76, 46, 2);
+  fill(screen, 12, 84, 76, 1, sp.color);
+  fill(screen, 12, 130, 76, 1, 3);
+  fill(screen, 12, 84, 1, 46, sp.color);
+  fill(screen, 88, 84, 1, 46, 3);
+  text(spellPopup.title, 50, 93, sp.color, 2);
+  text('NEW SPELL', 50, 101, 7);
+  // description wrapped at ~18 chars per line
+  var desc = spellPopup.text;
+  var lines = [];
+  while (desc.length > 18) {
+    var cut = desc.lastIndexOf(' ', 18);
+    if (cut < 0) cut = 18;
+    lines.push(desc.slice(0, cut));
+    desc = desc.slice(cut + 1);
+  }
+  lines.push(desc);
+  var y = 110;
+  for (var l = 0; l < lines.length; l++) text(lines[l], 50, y + l * 7, 8);
+  text('TAP TO ACTIVATE', 50, 110 + lines.length * 7 + 6, 3);
+}
 function drawMusicPanel() {
   screen.globalAlpha = .74;
   fill(screen, 0, 0, 100, 238, 1);
@@ -1181,6 +1428,7 @@ function render(now) {
   drawTownHalls();
   drawBuildHints();
   drawTowers();
+  drawSpells();
   drawEnemies(now);
   drawProjectiles();
   drawEffects();
@@ -1193,6 +1441,7 @@ function render(now) {
   if (paused) drawPause();
   if (musicOpen) drawMusicPanel();
   if (perkOpen) drawPerkShop();
+  if (spellPopup) drawSpellPopup();
   drawCombo();
   if (gameOver) drawGameOver();
 }
@@ -1253,6 +1502,7 @@ function buildTower(row, col, x, y) {
   floatText(t.x, t.y - 6, '-' + def.cost, 3);
   ring(t.x, t.y, 6, def.pc);
   burst(t.x, t.y, [def.pc, 7], 10, 26);
+  sfxBuild();
 }
 function upgradeTower(t) {
   var def = TOWER_TYPES[t.type];
@@ -1267,6 +1517,7 @@ function upgradeTower(t) {
   ring(t.x, t.y, 8 + 2 * t.level, 7);
   burst(t.x, t.y, [6, 7, 8], 14, 26);
   preview = { x: t.x, y: t.y, range: def.range + 4 * t.level, life: 1.6 };
+  sfxUpgrade();
 }
 function pointerUp(e) {
   var r = cv.getBoundingClientRect();
@@ -1274,6 +1525,11 @@ function pointerUp(e) {
   var y = (e.clientY - r.top) * H / r.height;
   e.preventDefault();
   if (gameOver) { location.reload(); return; }
+  if (spellPopup) {
+    applySpell(spellPopup.type);
+    spellPopup = null;
+    return;
+  }
   if (perkOpen) { handlePerkClick(x, y); return; }
   if (y < 12 && x >= 70) { perkOpen = !perkOpen; musicOpen = false; return; }
   if (musicOpen) { handleMusicClick(x, y); return; }
@@ -1307,6 +1563,17 @@ function pointerUp(e) {
     }
     selected = idx;
     return;
+  }
+  // tap a spell orb on the map
+  if (y >= MAP_Y && y < MAP_Y + 150) {
+    for (var si = 0; si < spells.length; si++) {
+      var sb = spells[si];
+      if (sb.taken) continue;
+      if (hypot(x - sb.x, y - (MAP_Y + sb.y)) < 10) {
+        activateSpell(sb.type);
+        return;
+      }
+    }
   }
   var row = floor((y - MAP_Y) / 10), col = floor(x / 10);
   if (row < 0 || row > 14 || col < 0 || col > 9) return;

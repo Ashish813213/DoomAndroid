@@ -14,6 +14,7 @@ function startWave() {
   }
   if (wave % 5 === 0) queue.push(wave % 10 === 0 ? 6 : 3);
   waveActive = true; nextWaveTimer = -1; spawnTimer = 0;
+  sfxWaveStart();
   banner('WAVE ' + wave + (wave % 5 === 0 ? ' BOSS' : ''), wave % 5 === 0 ? 19 : 7);
   if (wave === 1) banner('TAP CARD THEN GRASS', 7);
 }
@@ -41,6 +42,8 @@ function kill(e) {
   e.dead = true; e.hp = 0;
   enemiesKilled++;
   if (e.def.hp > 99) bossesKilled++;
+  sfxEnemyDie(e.def.hp > 99);
+  if (e.def.hp > 99 && wave >= 20) spawnSpell(e.x, e.y);
   var now = Date.now();
   if (now - lastKillTime < 1200) { combo++; comboTimer = 1.5; }
   else { combo = 1; comboTimer = 1.5; }
@@ -60,6 +63,7 @@ function hit(e, amount, opts) {
   var dmg = opts.ignoreArmor ? amount : max(1, amount - e.armor);
   e.hp -= dmg;
   e.flash = .08;
+  sfxEnemyHit();
   if (opts.crit) floatText(e.x, e.y - 6, 'CRIT', 7);
   if (opts.slow) { e.slowTimer = max(e.slowTimer, 1.5); e.slowMul = min(e.slowMul, opts.slow); }
   if (opts.burn) { e.burnTimer = max(e.burnTimer, 3); e.burnDps = max(e.burnDps, opts.burn); }
@@ -120,10 +124,13 @@ function landMissile(p) {
   ring(p.tx, p.ty, p.splash, p.color);
   burst(p.tx, p.ty, [p.color, 7], 8, 28);
   if (p.splash >= 20) shake = max(shake, 4);
+  // mortar hit: boom + vibration
+  if (p.arc === 1) { sfxMortarLand(); sfxVibrate(50); }
   // meteor impact flash
   if (p.arc === 2) { flash(p.tx - 6, p.ty - 6, 12, 12, '#ffe'); shake = max(shake, 5); }
 }
 function fire(t, def, target, dmg, range, crit) {
+  sfxTower(def);
   var i, e, list, last, used;
   if (def.kind === 'proj') {
     projectiles.push({
@@ -214,7 +221,7 @@ function updateTowers(dt) {
     if (t.cd > 0) continue;
     var target = pickTarget(t, def, range);
     if (!target) continue;
-    t.cd = def.cd * (1 - .12 * t.level);
+    t.cd = def.cd * (1 - .12 * t.level) * spellRageMult();
     t.flash = .08;
     var dmg = def.dmg * DMG[t.level] * (1 + overcharge) * perkMult('dmg');
     // critical hit chance grows with tower level
@@ -369,5 +376,6 @@ function update(dt) {
   updateTowers(dt);
   updateEnemies(dt);
   updateProjectiles(dt);
+  updateSpells(dt);
   updateEffects(dt);
 }
