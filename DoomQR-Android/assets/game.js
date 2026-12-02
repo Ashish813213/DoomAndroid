@@ -1,8 +1,10 @@
-/* GRIMHOLD v4 - offline pixel-art tower defense for Android (WebView shell).
-   Every run generates a big random battlefield: drag to pan, pinch or +/- to zoom.
-   5 towers (cannon, mortar, frost, archer, tesla) and 3 spells (heal, rage, lightning)
-   live in a swipeable 5-card bar. Zones, town halls, bosses, elites, combos, perks,
-   trophies, daily rewards and best-wave records keep every run moving. */
+/* GRIMHOLD v4.1 - offline pixel-art tower defense for Android (WebView shell).
+   Every run generates a big random battlefield with 2-3 roads into the keep:
+   drag to pan, pinch or +/- to zoom. 5 towers (cannon, mortar, frost, archer,
+   tesla) and 3 coin-priced area spells (heal, rage, lightning) live in a
+   swipeable 5-card bar. Enemies damage and destroy towers (FIX or HEAL them),
+   bombers and balloons blow them up, bosses enrage, and night waves bring
+   shades and dark monsters. Hard by design, built for long runs. */
 (function () {
 'use strict';
 
@@ -157,11 +159,13 @@ function pick(a) { return a[floor(rand() * a.length)]; }
 var COLS = 24, ROWS = 42, TILE = 10, WORLD_W = COLS * TILE, WORLD_H = ROWS * TILE, NCELL = COLS * ROWS;
 var G_EMPTY = 0, G_ROAD = 1, G_TREE = 2, G_BASE = 3, G_HALL = 4, G_TOWER = 5, G_KEEP = 6;
 var ZONE_R1 = 7.5, ZONE_R2 = 13.5, ZONE2_WAVE = 3, ZONE3_WAVE = 8;
-var grid = [], zoneOf = [], path = [], trees = [], pathLen = 0;
-var baseCell = [0, 0], basePos = [0, 0], entrance = [0, 0], entranceSide = 'T', zoneLabel = [];
+var grid = [], zoneOf = [], routes = [], trees = [];
+var baseCell = [0, 0], basePos = [0, 0], zoneLabel = [];
+var SIDE_DIR = { T: [0, -1], B: [0, 1], L: [-1, 0], R: [1, 0] };
 
 function cellAt(c, r) { return r * COLS + c; }
 function inMap(c, r) { return c >= 0 && r >= 0 && c < COLS && r < ROWS; }
+function cheb(c, r, k) { return max(abs(c - k[0]), abs(r - k[1])); }
 
 function walkLeg(out, a, b, style) {
   var x = a[0], y = a[1], tx = b[0], ty = b[1];
@@ -172,74 +176,126 @@ function walkLeg(out, a, b, style) {
   else if (style === 2) { stepX(x + round((tx - x) * (.3 + rand() * .4))); stepY(ty); stepX(tx); }
   else { stepY(y + round((ty - y) * (.3 + rand() * .4))); stepX(tx); stepY(ty); }
 }
-/* The road snakes through a 2x3 grid of map sectors (random corner, direction
-   and mirroring), so it winds left, right, up and down across the whole map. */
-function genRoute() {
-  var SC = 2, SR = 3, sw = COLS / SC, sh = ROWS / SR, order = [], pts = [], i, j;
-  if (rand() < .5) { for (j = 0; j < SR; j++) for (i = 0; i < SC; i++) order.push([j % 2 ? SC - 1 - i : i, j]); }
-  else { for (i = 0; i < SC; i++) for (j = 0; j < SR; j++) order.push([i, i % 2 ? SR - 1 - j : j]); }
-  var fx = rand() < .5, fy = rand() < .5;
-  for (i = 0; i < order.length; i++) {
-    var ox = fx ? SC - 1 - order[i][0] : order[i][0], oy = fy ? SR - 1 - order[i][1] : order[i][1];
-    var x0 = floor(ox * sw) + 2, x1 = floor((ox + 1) * sw) - 3, y0 = floor(oy * sh) + 2, y1 = floor((oy + 1) * sh) - 3;
-    pts.push([x0 + floor(rand() * (x1 - x0 + 1)), y0 + floor(rand() * (y1 - y0 + 1))]);
+function legStyle() { return rand() < .55 ? 2 + floor(rand() * 2) : floor(rand() * 2); }
+/* The keep sits near the middle of the map and 2 or 3 roads attack it from
+   different edges. Each road winds through its own wedge of the map
+   (a = depth from its edge, b = sideways) and runs the last 3 tiles straight in. */
+function sideCell(s, a, b) { return s === 'T' ? [b, a] : s === 'B' ? [b, ROWS - 1 - a] : s === 'L' ? [a, b] : [COLS - 1 - a, b]; }
+function sideDepth(s, c, r) { return s === 'T' ? r : s === 'B' ? ROWS - 1 - r : s === 'L' ? c : COLS - 1 - c; }
+function sideLat(s, c, r) { return s === 'T' || s === 'B' ? c : r; }
+function chooseSides(n, kc) {
+  var lr = kc < COLS / 2 ? 'R' : 'L', x = rand();
+  if (n === 3) return ['T', 'B', lr];
+  return x < .6 ? ['T', 'B'] : x < .8 ? ['T', lr] : ['B', lr];
+}
+/* deep[k][cell] = the cell and everything within 2 tiles belongs to wedge k */
+function wedgeMasks(sides, kc, kr) {
+  var own = [], deep = [], i, k, c, r, u, v, sc, bs, dx, dy, ok;
+  for (i = 0; i < NCELL; i++) {
+    c = i % COLS; r = floor(i / COLS); u = (c - kc) / (COLS / 2); v = (r - kr) / (ROWS / 2); bs = -9;
+    for (k = 0; k < sides.length; k++) {
+      sc = sides[k] === 'T' ? -v : sides[k] === 'B' ? v : sides[k] === 'L' ? -u : u;
+      if (sc > bs) { bs = sc; own[i] = k; }
+    }
   }
-  var p0 = pts[0], dl = p0[0], dr = COLS - 1 - p0[0], dt = p0[1], db = ROWS - 1 - p0[1], m = min(dl, dr, dt, db), start;
-  if (m === dt) start = [p0[0], -1];
-  else if (m === db) start = [p0[0], ROWS];
-  else if (m === dl) start = [-1, p0[1]];
-  else start = [COLS, p0[1]];
-  var cells = [start];
-  walkLeg(cells, start, p0, 0);
-  for (i = 1; i < pts.length; i++) walkLeg(cells, pts[i - 1], pts[i], rand() < .55 ? 2 + floor(rand() * 2) : floor(rand() * 2));
+  for (k = 0; k < sides.length; k++) {
+    deep[k] = [];
+    for (i = 0; i < NCELL; i++) {
+      c = i % COLS; r = floor(i / COLS); ok = own[i] === k;
+      for (dy = -2; dy <= 2 && ok; dy++) for (dx = -2; dx <= 2; dx++) {
+        if (inMap(c + dx, r + dy) && own[cellAt(c + dx, r + dy)] !== k) { ok = false; break; }
+      }
+      deep[k][i] = ok;
+    }
+  }
+  return deep;
+}
+function genRoute(s, mask, kc, kr) {
+  var ak = sideDepth(s, kc, kr), span = s === 'T' || s === 'B' ? COLS : ROWS, d = SIDE_DIR[s];
+  var n = ak >= 16 ? 3 + floor(rand() * 2) : 2 + floor(rand() * 2), wps = [], i, a, b, cands, best, c2, j, cell, prev = 0;
+  for (i = 0; i < n; i++) {
+    a = round(lerp(2, ak - 5, i / (n - 1)));
+    if (i > 0 && i < n - 1) a += floor(rand() * 3) - 1;
+    cands = [];
+    for (b = 1; b < span - 1; b++) { cell = sideCell(s, a, b); if (inMap(cell[0], cell[1]) && mask[cellAt(cell[0], cell[1])]) cands.push(b); }
+    if (!cands.length) return null;
+    best = pick(cands);
+    if (i > 0) for (j = 0; j < 2; j++) { c2 = pick(cands); if (abs(c2 - prev) > abs(best - prev)) best = c2; }
+    prev = best;
+    wps.push(sideCell(s, a, best));
+  }
+  var gate = [kc + d[0] * 3, kr + d[1] * 3], start = sideCell(s, -1, sideLat(s, wps[0][0], wps[0][1])), cells = [start];
+  walkLeg(cells, start, wps[0], 0);
+  for (i = 1; i < n; i++) walkLeg(cells, wps[i - 1], wps[i], legStyle());
+  walkLeg(cells, wps[n - 1], gate, legStyle());
+  walkLeg(cells, gate, [kc, kr], 0);
   return cells;
 }
-/* valid = inside the map, never crosses itself, never runs alongside itself */
-function validRoute(cells) {
-  var idx = {}, n = cells.length, i, j, c, dx, dy, k;
-  if (n < 62 || n > 104) return false;
+/* valid = inside the map, never crosses or hugs itself, never touches another
+   road except right at the keep */
+function routeOK(cells, taken, kc, kr, minLen, maxLen) {
+  var n = cells.length, idx = {}, i, c, k, dx, dy, x, y, near, K = [kc, kr];
+  if (n - 1 < minLen || n - 1 > maxLen) return false;
   for (i = 1; i < n; i++) {
     c = cells[i];
     if (!inMap(c[0], c[1])) return false;
     k = cellAt(c[0], c[1]);
     if (idx[k] !== undefined) return false;
+    if (i < n - 2 && cheb(c[0], c[1], K) <= 1) return false;
     idx[k] = i;
   }
   for (i = 1; i < n; i++) {
-    c = cells[i];
+    c = cells[i]; near = cheb(c[0], c[1], K) <= 1;
     for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
-      if ((!dx && !dy) || !inMap(c[0] + dx, c[1] + dy)) continue;
-      j = idx[cellAt(c[0] + dx, c[1] + dy)];
-      if (j !== undefined && abs(i - j) > 2) return false;
+      x = c[0] + dx; y = c[1] + dy;
+      if (!inMap(x, y)) continue;
+      k = cellAt(x, y);
+      if ((dx || dy) && idx[k] !== undefined && abs(idx[k] - i) > 2) return false;
+      if (taken[k] && !(near && cheb(x, y, K) <= 1)) return false;
     }
   }
   return true;
 }
-function fallbackRoute() {
-  var pts = [[4, -1], [4, 6], [19, 6], [19, 20], [4, 20], [4, 34], [16, 34]], cells = [pts[0]];
-  for (var i = 1; i < pts.length; i++) walkLeg(cells, pts[i - 1], pts[i], 1);
-  return cells;
+function makeRoute(cells, side) { return { cells: cells, len: (cells.length - 1) * TILE, side: side, ent: cells[1], pulse: 0 }; }
+function fallbackRoutes() {
+  var defs = [['T', [[5, -1], [5, 4], [18, 4], [18, 10], [6, 10], [6, 15], [12, 15], [12, 21]]],
+    ['B', [[18, ROWS], [18, 37], [5, 37], [5, 31], [17, 31], [17, 27], [12, 27], [12, 21]]]], out = [], i, k, cells;
+  for (k = 0; k < defs.length; k++) {
+    cells = [defs[k][1][0]];
+    for (i = 1; i < defs[k][1].length; i++) walkLeg(cells, defs[k][1][i - 1], defs[k][1][i], 1);
+    out.push(makeRoute(cells, defs[k][0]));
+  }
+  return out;
 }
 function buildMap() {
-  var cells = null, t, i, dx, dy, cand;
-  for (t = 0; t < 5000 && !cells; t++) { cand = genRoute(); if (validRoute(cand)) cells = cand; }
-  if (!cells) cells = fallbackRoute();
-  path = cells;
-  pathLen = (path.length - 1) * TILE;
-  for (i = 0; i < NCELL; i++) grid[i] = G_EMPTY;
-  for (i = 1; i < path.length; i++) grid[cellAt(path[i][0], path[i][1])] = G_ROAD;
-  baseCell = path[path.length - 1];
-  grid[cellAt(baseCell[0], baseCell[1])] = G_BASE;
-  for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
-    var bx = baseCell[0] + dx, by = baseCell[1] + dy;
-    if (inMap(bx, by) && grid[cellAt(bx, by)] === G_EMPTY) grid[cellAt(bx, by)] = G_KEEP;
+  var att, k, t, i, kc = 12, kr = 21, sides, deep, taken, cells, cand, ak, ok = false, dx, dy, d;
+  for (att = 0; att < 40 && !ok; att++) {
+    kc = 9 + floor(rand() * 6); kr = 17 + floor(rand() * 8);
+    sides = chooseSides(rand() < .5 ? 2 : 3, kc);
+    deep = wedgeMasks(sides, kc, kr);
+    taken = {}; routes = []; ok = true;
+    for (k = 0; k < sides.length && ok; k++) {
+      ak = sideDepth(sides[k], kc, kr); cells = null;
+      for (t = 0; t < 300 && !cells; t++) {
+        cand = genRoute(sides[k], deep[k], kc, kr);
+        if (cand && routeOK(cand, taken, kc, kr, max(26, ak + 16), ak * 3 + 30)) cells = cand;
+      }
+      if (!cells) { ok = false; break; }
+      for (i = 1; i < cells.length; i++) taken[cellAt(cells[i][0], cells[i][1])] = 1;
+      routes.push(makeRoute(cells, sides[k]));
+    }
   }
-  basePos = [baseCell[0] * TILE + 5, baseCell[1] * TILE + 5];
-  entrance = path[1];
-  var s0 = path[0];
-  entranceSide = s0[0] < 0 ? 'L' : s0[0] >= COLS ? 'R' : s0[1] < 0 ? 'T' : 'B';
+  if (!ok) { kc = 12; kr = 21; routes = fallbackRoutes(); }
+  for (i = 0; i < NCELL; i++) grid[i] = G_EMPTY;
+  for (k = 0; k < routes.length; k++) for (i = 1; i < routes[k].cells.length; i++) grid[cellAt(routes[k].cells[i][0], routes[k].cells[i][1])] = G_ROAD;
+  baseCell = [kc, kr];
+  grid[cellAt(kc, kr)] = G_BASE;
+  for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
+    if (inMap(kc + dx, kr + dy) && grid[cellAt(kc + dx, kr + dy)] === G_EMPTY) grid[cellAt(kc + dx, kr + dy)] = G_KEEP;
+  }
+  basePos = [kc * TILE + 5, kr * TILE + 5];
   for (i = 0; i < NCELL; i++) {
-    var d = hypot(i % COLS - baseCell[0], floor(i / COLS) - baseCell[1]);
+    d = hypot(i % COLS - kc, floor(i / COLS) - kr);
     zoneOf[i] = d <= ZONE_R1 ? 1 : d <= ZONE_R2 ? 2 : 3;
   }
   plantTrees();
@@ -259,15 +315,27 @@ function plantTrees() {
     grid[cellAt(c, r)] = G_TREE;
   }
 }
+/* put the "WAVE n" zone labels in the direction that keeps them farthest from any road */
 function computeZoneLabels() {
-  var dx = WORLD_W / 2 - basePos[0], dy = WORLD_H / 2 - basePos[1], l = hypot(dx, dy);
-  if (l < 30) { dx = entrance[0] * TILE + 5 - basePos[0]; dy = entrance[1] * TILE + 5 - basePos[1]; l = hypot(dx, dy); }
-  l = l || 1; dx /= l; dy /= l;
-  zoneLabel[2] = [clamp(basePos[0] + dx * (ZONE_R1 + 2.2) * TILE, 22, WORLD_W - 22), clamp(basePos[1] + dy * (ZONE_R1 + 2.2) * TILE, 8, WORLD_H - 8)];
-  zoneLabel[3] = [clamp(basePos[0] + dx * (ZONE_R2 + 2.5) * TILE, 22, WORLD_W - 22), clamp(basePos[1] + dy * (ZONE_R2 + 2.5) * TILE, 8, WORLD_H - 8)];
+  var dirs = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1]], best = null, bs = -1, k, z, i, j, q, dd;
+  for (k = 0; k < dirs.length; k++) {
+    var l = hypot(dirs[k][0], dirs[k][1]), ux = dirs[k][0] / l, uy = dirs[k][1] / l, pts = [], score = 999;
+    for (z = 2; z <= 3; z++) {
+      var rr = (z === 2 ? ZONE_R1 + 2.2 : ZONE_R2 + 2.5) * TILE;
+      var p = [clamp(basePos[0] + ux * rr, 22, WORLD_W - 22), clamp(basePos[1] + uy * rr, 8, WORLD_H - 8)];
+      pts[z] = p;
+      for (j = 0; j < routes.length; j++) for (i = 1; i < routes[j].cells.length; i++) {
+        q = routes[j].cells[i];
+        dd = hypot(q[0] * TILE + 5 - p[0], q[1] * TILE + 5 - p[1]);
+        if (dd < score) score = dd;
+      }
+    }
+    if (score > bs) { bs = score; best = pts; }
+  }
+  zoneLabel[2] = best[2]; zoneLabel[3] = best[3];
 }
-function pathToXY(d) {
-  var f = d / TILE, i = clamp(floor(f), 0, path.length - 2), k = clamp(f - i, 0, 1), a = path[i], b = path[i + 1];
+function pathToXY(rt, d) {
+  var cs = rt.cells, f = d / TILE, i = clamp(floor(f), 0, cs.length - 2), k = clamp(f - i, 0, 1), a = cs[i], b = cs[i + 1];
   return [(a[0] + (b[0] - a[0]) * k) * TILE + 5, (a[1] + (b[1] - a[1]) * k) * TILE + 5];
 }
 function canPlace(c, r) {
@@ -278,7 +346,7 @@ function canPlace(c, r) {
 
 var mapCanvas = makeCanvas(WORLD_W, WORLD_H), mapCtx = mapCanvas.getContext('2d');
 var lockCanvas = makeCanvas(WORLD_W, WORLD_H), lockCtx = lockCanvas.getContext('2d');
-var scorchCount = 0;
+var scorchCount = 0, rubbleCount = 0;
 
 function chevron(g, cx, cy, dx, dy) {
   for (var k = -1; k <= 1; k++) {
@@ -299,16 +367,23 @@ function paintMap() {
   for (i = 0; i < 9000; i++) fill(g, rand() * WORLD_W, rand() * WORLD_H, 1, 1, rand() < .85 ? 9 : '#6b7c52');
   for (i = 0; i < 70; i++) fill(g, rand() * WORLD_W, rand() * WORLD_H, 1, 1, pick([6, 7, 18, 20, 16]));
   for (i = 0; i < 120; i++) { x = rand() * WORLD_W | 0; y = rand() * WORLD_H | 0; fill(g, x, y, 1, 2, '#6f8455'); fill(g, x + 2, y + 1, 1, 1, '#6f8455'); }
-  for (pass = 0; pass < 2; pass++) for (i = 0; i < path.length - 1; i++) {
-    var p = path[i], q = path[i + 1];
-    fill(g, min(p[0], q[0]) * TILE + pass, min(p[1], q[1]) * TILE + pass,
-      (abs(p[0] - q[0]) + 1) * TILE - 2 * pass, (abs(p[1] - q[1]) + 1) * TILE - 2 * pass, pass ? 12 : 24);
+  var j, cs;
+  for (pass = 0; pass < 2; pass++) for (j = 0; j < routes.length; j++) {
+    cs = routes[j].cells;
+    for (i = 0; i < cs.length - 1; i++) {
+      var p = cs[i], q = cs[i + 1];
+      fill(g, min(p[0], q[0]) * TILE + pass, min(p[1], q[1]) * TILE + pass,
+        (abs(p[0] - q[0]) + 1) * TILE - 2 * pass, (abs(p[1] - q[1]) + 1) * TILE - 2 * pass, pass ? 12 : 24);
+    }
   }
-  for (i = 1; i < path.length; i++) {
-    x = path[i][0] * TILE; y = path[i][1] * TILE;
-    for (k = 0; k < 3; k++) fill(g, x + 2 + rand() * 6, y + 2 + rand() * 6, 1, 1, rand() < .5 ? 24 : '#b9a679');
+  for (j = 0; j < routes.length; j++) {
+    cs = routes[j].cells;
+    for (i = 1; i < cs.length; i++) {
+      x = cs[i][0] * TILE; y = cs[i][1] * TILE;
+      for (k = 0; k < 3; k++) fill(g, x + 2 + rand() * 6, y + 2 + rand() * 6, 1, 1, rand() < .5 ? 24 : '#b9a679');
+    }
+    for (i = 3; i < cs.length - 4; i += 5) chevron(g, cs[i][0] * TILE + 5, cs[i][1] * TILE + 5, cs[i + 1][0] - cs[i][0], cs[i + 1][1] - cs[i][1]);
   }
-  for (i = 3; i < path.length - 3; i += 5) chevron(g, path[i][0] * TILE + 5, path[i][1] * TILE + 5, path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]);
   for (i = 0; i < trees.length; i++) {
     x = trees[i][0] * TILE; y = trees[i][1] * TILE;
     g.globalAlpha = .3; fill(g, x + 1, y + 8, 9, 2, 1); g.globalAlpha = 1;
@@ -338,27 +413,35 @@ function paintLocks() {
 }
 
 /* ================= data ================= */
+/* atk = damage to towers, ar = attack reach, acd = attack cooldown, asp = splash,
+   rng = shoots from range, bomb = charges a tower and explodes */
 var ENEMY_TYPES = [
-  { n: 'IMP',      hp: 10,  speed: 19, reward: 3,  armor: 0, air: false, shape: 0, size: 10, pal: [13, 14, 1, 8] },
-  { n: 'RUNNER',   hp: 7,   speed: 31, reward: 3,  armor: 0, air: false, shape: 1, size: 10, pal: [15, 16, 20, 1] },
-  { n: 'BRUTE',    hp: 26,  speed: 13, reward: 6,  armor: 2, air: false, shape: 2, size: 10, pal: [23, 18, 6, 1] },
-  { n: 'BOSS',     hp: 190, speed: 9,  reward: 40, armor: 3, air: false, shape: 3, size: 20, pal: [19, 20, 6, 1], boss: true, smash: true },
-  { n: 'FLYER',    hp: 9,   speed: 21, reward: 4,  armor: 0, air: true,  shape: 1, size: 10, pal: [22, 18, 21, 17] },
-  { n: 'WASP',     hp: 16,  speed: 17, reward: 6,  armor: 1, air: true,  shape: 1, size: 10, pal: [3, 2, 16, 4] },
-  { n: 'SKY BOSS', hp: 150, speed: 11, reward: 45, armor: 1, air: true,  shape: 3, size: 20, pal: [21, 22, 18, 17], boss: true },
-  { n: 'SWARM',    hp: 4,   speed: 34, reward: 1,  armor: 0, air: false, shape: 0, size: 8,  pal: [14, 15, 8, 24] },
-  { n: 'KNIGHT',   hp: 40,  speed: 11, reward: 9,  armor: 4, air: false, shape: 2, size: 10, pal: [11, 17, 10, 24], smash: true }
+  { n: 'IMP',      hp: 11,  speed: 19, reward: 2,  armor: 0, air: false, shape: 0, size: 10, pal: [13, 14, 1, 8], atk: 2, ar: 13, acd: 1.5 },
+  { n: 'RUNNER',   hp: 8,   speed: 31, reward: 2,  armor: 0, air: false, shape: 1, size: 10, pal: [15, 16, 20, 1] },
+  { n: 'BRUTE',    hp: 30,  speed: 13, reward: 4,  armor: 2, air: false, shape: 2, size: 10, pal: [23, 18, 6, 1], atk: 5, ar: 13, acd: 1.6 },
+  { n: 'BOSS',     hp: 480, speed: 9,  reward: 25, armor: 3, air: false, shape: 3, size: 20, pal: [19, 20, 6, 1], boss: true, atk: 26, ar: 21, acd: 1.9, asp: 14 },
+  { n: 'FLYER',    hp: 10,  speed: 21, reward: 3,  armor: 0, air: true,  shape: 1, size: 10, pal: [22, 18, 21, 17] },
+  { n: 'WASP',     hp: 18,  speed: 17, reward: 4,  armor: 1, air: true,  shape: 1, size: 10, pal: [3, 2, 16, 4], atk: 3, ar: 18, acd: 1.8, rng: true },
+  { n: 'SKY BOSS', hp: 380, speed: 11, reward: 25, armor: 2, air: true,  shape: 3, size: 20, pal: [21, 22, 18, 17], boss: true, atk: 18, ar: 26, acd: 2.1, asp: 12, rng: true },
+  { n: 'SWARM',    hp: 5,   speed: 34, reward: 1,  armor: 0, air: false, shape: 0, size: 8,  pal: [14, 15, 8, 24], atk: 1, ar: 12, acd: 1.2 },
+  { n: 'KNIGHT',   hp: 45,  speed: 11, reward: 6,  armor: 4, air: false, shape: 2, size: 10, pal: [11, 17, 10, 24], atk: 9, ar: 14, acd: 2.0 },
+  { n: 'BOMBER',   hp: 22,  speed: 22, reward: 5,  armor: 1, air: false, shape: 0, size: 10, pal: [3, 5, 1, 6], bomb: true, atk: 34, ar: 24, asp: 16 },
+  { n: 'BALLOON',  hp: 70,  speed: 8,  reward: 8,  armor: 1, air: true,  shape: 1, size: 12, pal: [19, 20, 3, 1], balloon: true, atk: 24, ar: 22, acd: 2.6, asp: 14, rng: true },
+  { n: 'SHADE',    hp: 22,  speed: 24, reward: 4,  armor: 1, air: false, shape: 1, size: 10, pal: [1, 15, 16, 2], shadow: true, atk: 3, ar: 13, acd: 1.4 }
 ];
+var BOMBER = 9, BALLOON = 10, SHADE = 11;
+/* night waves: the map goes dark, shades and dark monsters come out */
+function isNight(n) { return n >= 7 && n % 4 === 3; }
 var TOWER_TYPES = [
-  { id: 'cannon', n: 'CANNON', cost: 40, range: 30, cd: 1.25, dmg: 8, kind: 'proj', splash: 13, air: false, ps: 150, hp: 60, unlock: 1, pc: 17,
+  { id: 'cannon', n: 'CANNON', cost: 40, range: 30, cd: 1.25, dmg: 8, kind: 'proj', splash: 13, air: false, ps: 150, hp: 70, unlock: 1, pc: 17,
     tag: 'GROUND SPLASH', d: 'HEAVY SHELLS BLAST GROUPS OF GROUND ENEMIES.' },
-  { id: 'mortar', n: 'MORTAR', cost: 70, range: 62, minRange: 16, cd: 2.5, dmg: 15, kind: 'mortar', splash: 22, air: false, hp: 50, unlock: 4, pc: 5,
-    tag: 'LONG RANGE', d: 'HUGE RANGE AND BIG BLASTS. CANNOT HIT FOES TOO CLOSE.' },
-  { id: 'frost', n: 'FROST', cost: 35, range: 24, cd: 1.0, dmg: 1, kind: 'aoe', slow: .5, air: true, hp: 45, unlock: 1, pc: 22,
+  { id: 'mortar', n: 'MORTAR', cost: 70, range: 46, minRange: 14, cd: 2.5, dmg: 15, kind: 'mortar', splash: 20, air: false, hp: 55, unlock: 4, pc: 5,
+    tag: 'LONG RANGE', d: 'LONG RANGE AND BIG BLASTS. CANNOT HIT FOES TOO CLOSE.' },
+  { id: 'frost', n: 'FROST', cost: 35, range: 24, cd: 1.0, dmg: 1, kind: 'aoe', slow: .5, air: true, hp: 55, unlock: 1, pc: 22,
     tag: 'SLOWS ALL', d: 'ICY PULSE SLOWS AIR AND GROUND ENEMIES.' },
-  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 3, kind: 'proj', splash: 0, air: true, ps: 240, hp: 40, unlock: 1, pc: 14,
+  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 3, kind: 'proj', splash: 0, air: true, ps: 240, hp: 45, unlock: 1, pc: 14,
     tag: 'AIR+GROUND', d: 'FAST ARROWS HIT AIR AND GROUND.' },
-  { id: 'tesla', n: 'TESLA', cost: 90, range: 30, cd: 1.1, dmg: 7, kind: 'chain', chains: 3, air: true, hp: 40, unlock: 6, pc: 22,
+  { id: 'tesla', n: 'TESLA', cost: 90, range: 30, cd: 1.1, dmg: 7, kind: 'chain', chains: 3, air: true, hp: 50, unlock: 6, pc: 22,
     tag: 'CHAIN LIGHTNING', d: 'ELECTRIC ARCS CHAIN THROUGH GROUPS, AIR TOO.' }
 ];
 var TOWER_ART = {
@@ -382,11 +465,11 @@ function towerSprite(id, lv) {
   return artSprite(TOWER_ART[id].concat(['.ssSSss.', 'ssssssss']), leg);
 }
 var SPELLS = [
-  { id: 'heal', n: 'HEAL', color: 14, cd: 45, unlock: 5, d: '+3 LIVES AND FULLY REPAIRS EVERY TOWER.',
+  { id: 'heal', n: 'HEAL', color: 14, cost: 300, rad: 100, unlock: 4, d: 'FIXES EVERY TOWER IN 10 TILES. +3 LIVES IF THE KEEP IS INSIDE.',
     art: ['..hggg..', '..hggg..', 'hhhggggg', 'hggggggg', 'gggggggg', 'gggggggg', '..gggg..', '..gggg..'], legend: { g: 13, h: 14 } },
-  { id: 'rage', n: 'RAGE', color: 20, cd: 40, unlock: 7, d: 'ALL TOWERS FIRE TWICE AS FAST FOR 8 SECONDS.',
+  { id: 'rage', n: 'RAGE', color: 20, cost: 250, rad: 60, unlock: 3, d: 'TOWERS IN 6 TILES FIRE TWICE AS FAST FOR 10 SECONDS.',
     art: ['....r...', '...rr...', '..rrr.r.', '.rrorrr.', '.rooorr.', 'rroyyorr', 'royyyyor', '.rooyor.'], legend: { r: 19, o: 5, y: 7 } },
-  { id: 'lightning', n: 'LIGHTNING', color: 22, cd: 35, unlock: 2, d: 'BOLTS STRIKE EVERY ENEMY ON THE MAP.',
+  { id: 'lightning', n: 'LIGHTNING', color: 22, cost: 400, rad: 60, unlock: 6, d: 'BOLTS BLAST AND STUN EVERY ENEMY IN 6 TILES.',
     art: ['....yyy.', '...yYy..', '..yYy...', '.yyyyyy.', '...yYy..', '..yYy...', '.yyy....', '.yy.....'], legend: { y: 7, Y: 8 } }
 ];
 var HALL_ART = ['...rr...', '..rRrr..', '.rRrrrr.', 'rrrrrrrr', '.wwwwww.', '.wdwwyw.', '.wdwwww.', '.wdwwww.'];
@@ -394,7 +477,7 @@ var GEM_ART = ['..gggg..', '.gGgggg.', 'gGgggggg', 'gggggggg', '.gggggg.', '..gg
 /* the 5-card bar: 5 towers, then swipe for the 3 spells */
 var CARD_ITEMS = [{ t: 0, s: -1 }, { t: 1, s: -1 }, { t: 2, s: -1 }, { t: 3, s: -1 }, { t: 4, s: -1 }, { t: -1, s: 0 }, { t: -1, s: 1 }, { t: -1, s: 2 }];
 var CARD_MAX = (CARD_ITEMS.length - CARD_SLOTS) * CARD_STEP;
-var AIM = ['FIRST', 'LAST', 'STRONG', 'WEAK', 'CLOSE'];
+var AIM = ['FIRST', 'LAST', 'TOUGH', 'WEAK', 'CLOSE'];
 var DMG = [1, 1.6, 2.4, 3.5, 5], MAX_LEVEL = 4;
 
 var treeSprite = sprite(7, [4, 5, 6, 3]);
@@ -436,6 +519,9 @@ function haptic(ms) {
   try { if (window.Android && typeof window.Android.vibrate === 'function') { window.Android.vibrate(ms | 0); return; } } catch (e) {}
   try { if (navigator.vibrate) navigator.vibrate(ms | 0); } catch (e) {}
 }
+/* soft tick for every mortar shell landing (throttled so volleys don't blur together) */
+var lastBuzz = 0;
+function softBuzz() { var t = nowMs(); if (t - lastBuzz < 140) return; lastBuzz = t; haptic(12); }
 
 /* ================= meta progression ================= */
 var PERKS = [
@@ -453,7 +539,7 @@ function dmgMult() { return 1 + .08 * perkLvl('perkDmg'); }
 function hpMult() { return 1 + .15 * perkLvl('perkHp'); }
 function coinMult() { return 1 + .1 * perkLvl('perkCoins'); }
 function startCoins() { return 100 + 25 * perkLvl('perkStart'); }
-function startLives() { return 20 + 2 * perkLvl('perkLives'); }
+function startLives() { return 15 + 2 * perkLvl('perkLives'); }
 function loadMeta() {
   var i;
   meta.gems = storeGet('gems');
@@ -561,6 +647,13 @@ var SFX = {
   heartbeat: function () { if (sfxOK('hb', 950)) { tone(70, 50, 'sine', .12, .2); tone(70, 50, 'sine', .12, .16, .18); } },
   orb: function () { if (sfxOK('orb', 200)) arp([1046, 1318, 1568, 2093], 'triangle', .12, .06, .05); },
   ready: function () { if (sfxOK('ready', 300)) { tone(880, 1320, 'sine', .15, .05); tone(1320, 1760, 'sine', .18, .045, .1); } },
+  thump: function () { if (sfxOK('thump', 90)) { tone(150, 90, 'square', .06, .04); noise(.05, .06, 'lowpass', 600); } },
+  crumble: function () { if (sfxOK('crumble', 150)) { noise(.6, .35, 'lowpass', 500); tone(120, 35, 'sawtooth', .5, .14); tone(70, 30, 'square', .4, .08, .1); } },
+  repair: function () { if (sfxOK('repair', 100)) { tone(440, 660, 'triangle', .08, .06); tone(660, 990, 'triangle', .1, .05, .07); noise(.05, .08, 'highpass', 2500, .02); } },
+  alarm: function () { if (sfxOK('alarm', 1500)) { tone(880, 660, 'square', .12, .05); tone(880, 660, 'square', .12, .05, .18); } },
+  enrage: function () { if (sfxOK('enr', 500)) { tone(70, 140, 'sawtooth', .6, .16); noise(.4, .2, 'lowpass', 400); } },
+  fuse: function () { if (sfxOK('fuse', 400)) { noise(.3, .05, 'highpass', 4000); tone(1200, 1500, 'square', .05, .02); } },
+  bomb: function () { if (sfxOK('bomb', 100)) { noise(.5, .32, 'lowpass', 800); tone(110, 35, 'sine', .45, .18); } },
   gameOver: function () { if (sfxOK('go', 1000)) arp([392, 330, 262, 196], 'triangle', .35, .09, .25); }
 };
 
@@ -620,20 +713,21 @@ function updateCam(dt) {
 /* ================= state ================= */
 var gameState = 'title';
 var coins = 0, lives = 0, maxLives = 0, wave = 0, zonesUnlocked = 1, speed = 1, overcharge = 0;
-var towers = [], enemies = [], projectiles = [], orbs = [], halls = [], towerAt = {};
+var towers = [], enemies = [], projectiles = [], orbs = [], halls = [], towerAt = {}, eshots = [], zones = [];
 var particles = [], rings = [], texts = [], beams = [], flashes = [], flyers = [];
 var unlockedT = [false, false, false, false, false], unlockedS = [false, false, false];
-var spellCd = [0, 0, 0], spellGlow = [0, 0, 0];
+var spellGlow = [0, 0, 0], spellAff = [false, false, false], spellChime = [0, 0, 0], spellSel = -1, dragSpell = null, freeSpells = 0;
 var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, queue = [], waveTotal = 0, waveDone = 0, waveLeaks = 0;
-var perfectStreak = 0, combo = 0, comboTimer = 0, slowMo = 0, shake = 0, rageT = 0;
-var redFlash = 0, whiteFlash = 0, greenFlash = 0, portalPulse = 0;
+var slowMo = 0, shake = 0;
+var redFlash = 0, whiteFlash = 0, greenFlash = 0;
 var selected = 0, selTower = null, sellArmed = 0, infoT = 0, dragBuild = null;
 var popupQ = [], popup = null, popupT = 0, perkOpen = false, musicOpen = false, paused = false;
 var bannerQ = [], bannerCur = null;
-var stats = { kills: 0, bosses: 0, built: 0, gemsRun: 0, newBest: false, spells: 0 };
+var stats = { kills: 0, bosses: 0, built: 0, gemsRun: 0, newBest: false, spells: 0, lost: 0 };
 var shownCoins = 0, coinPulse = 0, coinFlash = 0, livesPulse = 0, gemPulse = 0;
 var cardScroll = 0, cardTarget = 0, cardPulseIdx = -1, cardPulseT = 0, arrowPulse = 0;
-var overT = 0, realTime = 0, tutStep = 0, lockFade = null, firstAirShown = false;
+var overT = 0, realTime = 0, tutStep = 0, lockFade = null, firstAirShown = false, firstHurt = false, firstBomber = false, firstBalloon = false;
+var nightOn = false, nightLvl = 0;
 
 var ACH = [
   { id: 'wave5',   n: 'FIVE WAVES',  need: function () { return wave >= 5; } },
@@ -677,6 +771,12 @@ function zap(x1, y1, x2, y2, c, life) {
   for (i = 1; i < 3; i++) pts.push([lerp(x1, x2, i / 3) + (rand() - .5) * 7, lerp(y1, y2, i / 3) + (rand() - .5) * 7]);
   pts.push([x2, y2]);
   beams.push({ pts: pts, life: life || .14, max: life || .14, color: c || 22 });
+}
+function rubble(x, y) {
+  if (rubbleCount > 60) return;
+  rubbleCount++;
+  mapCtx.globalAlpha = .2; fill(mapCtx, x - 5, y - 4, 10, 8, 1); mapCtx.globalAlpha = 1;
+  for (var i = 0; i < 10; i++) fill(mapCtx, x - 4 + rand() * 8, y - 3 + rand() * 7, rand() < .4 ? 2 : 1, 1, pick([23, 11, 3, 17]));
 }
 function scorch(x, y) {
   if (scorchCount > 90) return;
@@ -736,32 +836,47 @@ function planWave(n) {
   if (n >= 2) ground.push(1);
   if (n >= 4) ground.push(2);
   if (n >= 9) ground.push(8);
+  if (n >= 6) ground.push(BOMBER);
   var air = n >= 4 ? (n >= 8 ? [4, 5] : [4]) : [];
+  if (n >= 7) air.push(BALLOON);
   var airChance = air.length ? min(.3, .08 + n * .01) : 0;
-  var count = min(70, 5 + floor(n * 1.6));
+  var count = min(80, 6 + floor(n * 1.8));
   if (n % 5 === 0) theme = 'BOSS';
   else if (n >= 7 && n % 5 === 2) theme = 'AIR RAID';
   else if (n >= 8 && n % 5 === 3) theme = 'SWARM';
   else if (n >= 9 && n % 5 === 4) theme = 'ARMORED';
-  if (theme === 'SWARM') count = min(95, floor(count * 1.5));
-  var eliteChance = n >= 10 ? min(.15, (n - 9) * .012) : 0;
+  else if (n >= 11 && n % 5 === 1) theme = 'BOMBERS';
+  if (theme === 'SWARM') count = min(100, floor(count * 1.5));
+  var eliteChance = n >= 8 ? min(.2, (n - 7) * .015) : 0;
   for (i = 0; i < count; i++) {
     if (theme === 'AIR RAID') t = rand() < .7 ? pick(air) : pick(ground);
     else if (theme === 'SWARM') t = rand() < .7 ? 7 : pick(ground);
     else if (theme === 'ARMORED') t = rand() < .55 ? (rand() < .5 ? 8 : 2) : pick(ground);
+    else if (theme === 'BOMBERS') t = rand() < .45 ? BOMBER : pick(ground);
     else t = rand() < airChance ? pick(air) : pick(ground);
     def = ENEMY_TYPES[t];
-    list.push({ type: t, elite: rand() < eliteChance, wait: (t === 7 ? .22 : def.air ? .7 : .6) * max(.55, 1 - n * .012) });
+    list.push({ type: t, elite: rand() < eliteChance, wait: (t === 7 ? .22 : def.air ? .65 : .55) * max(.5, 1 - n * .013) });
+  }
+  if (isNight(n)) for (i = 0; i < list.length; i++) {
+    if (ENEMY_TYPES[list[i].type].air) { list[i].dark = rand() < .4; continue; }
+    if (rand() < .35) list[i].type = SHADE;
+    else list[i].dark = rand() < .45;
+  }
+  /* enemies come down the roads in small groups, switching road every few */
+  var nr = routes.length, gsz = 2 + floor(rand() * 3), ri = floor(rand() * nr);
+  for (i = 0; i < list.length; i++) {
+    if (i % gsz === 0) ri = (ri + 1 + floor(rand() * max(1, nr - 1))) % nr;
+    list[i].route = ri;
   }
   if (theme === 'BOSS') {
     var bt = n >= 10 && n % 10 === 0 ? 6 : 3;
-    list.push({ type: bt, elite: false, wait: 2.2 });
-    if (n >= 20 && n % 10 === 0) list.push({ type: 3, elite: false, wait: 3 });
-    if (n >= 35) list.push({ type: bt === 6 ? 3 : 6, elite: false, wait: 3 });
+    list.push({ type: bt, elite: false, wait: 2.2, route: floor(rand() * nr) });
+    if (n >= 20 && n % 10 === 0) list.push({ type: 3, elite: false, wait: 3, route: floor(rand() * nr) });
+    if (n >= 30) list.push({ type: bt === 6 ? 3 : 6, elite: false, wait: 3, route: floor(rand() * nr) });
   }
-  return { list: list, theme: theme };
+  return { list: list, theme: theme, night: isNight(n) };
 }
-function earlyBonus() { return ceil(nextWaveTimer) * (1 + floor(wave / 5)); }
+function earlyBonus() { return ceil(nextWaveTimer / 2) * (1 + floor(wave / 10)); }
 function startWave(early) {
   if (waveActive || gameState !== 'play') return;
   if (early && nextWaveTimer > 0) {
@@ -778,6 +893,14 @@ function startWave(early) {
   waveActive = true; nextWaveTimer = 0; spawnTimer = .5;
   SFX.waveStart(); haptic(15);
   pushBanner('WAVE ' + wave + (plan.theme ? ' - ' + plan.theme : ''), plan.theme === 'BOSS' ? 19 : 7);
+  if (plan.night) {
+    nightOn = true;
+    pushBanner('NIGHT FALLS...', 16);
+    pushBanner('SHADES HIDE IN THE DARK', 15);
+    pushBanner('NO LIGHTNING AT NIGHT', 3);
+    if (spellSel === 2) spellSel = -1;
+    SFX.bossWarn(); haptic(40);
+  }
   if (!firstAirShown) {
     for (i = 0; i < queue.length; i++) if (ENEMY_TYPES[queue[i].type].air) {
       firstAirShown = true;
@@ -786,75 +909,199 @@ function startWave(early) {
       break;
     }
   }
+  if (!firstBalloon) {
+    for (i = 0; i < queue.length; i++) if (queue[i].type === BALLOON) {
+      firstBalloon = true;
+      pushBanner('BOMB BALLOONS!', 19);
+      pushBanner('ARCHER+FROST+TESLA HIT AIR', 22);
+      break;
+    }
+  }
+  if (!firstBomber) {
+    for (i = 0; i < queue.length; i++) if (queue[i].type === BOMBER) {
+      firstBomber = true;
+      pushBanner('BOMBERS INCOMING!', 5);
+      pushBanner('THEY BLOW UP TOWERS', 19);
+      break;
+    }
+  }
   if (tutStep === 2) tutStep = 3;
   checkAch();
 }
+function makeEnemy(type, elite, route, dark) {
+  var def = ENEMY_TYPES[type];
+  var hp = max(1, round(def.hp * pow(1.09, wave - 1) * (def.boss ? 1 + (wave - 1) * .04 : 1) * (elite ? 2.2 : 1) * (dark ? 1.5 : 1)));
+  return { def: def, type: type, hp: hp, maxHp: hp, armor: def.armor + (elite ? 1 : 0) + (dark ? 1 : 0), air: def.air, elite: elite, route: route, dark: !!dark || !!def.shadow,
+    speed: def.speed * (elite ? .9 : 1) * (dark ? 1.1 : 1), d: 0, x: 0, y: 0, rem: 9999, slowT: 0, slowMul: 1, flash: 0,
+    bob: rand() * 6.28, atkCd: .6 + rand() * .8, stun: 0, dead: false, size: def.size, enraged: false, minion: false,
+    charge: null, off: false, fuse: 0 };
+}
 function spawnEnemy(q) {
-  var def = ENEMY_TYPES[q.type], hp = max(1, round(def.hp * pow(1.08, wave - 1) * (q.elite ? 2.5 : 1)));
-  var e = { def: def, type: q.type, hp: hp, maxHp: hp, armor: def.armor + (q.elite ? 1 : 0), air: def.air, elite: q.elite,
-    speed: def.speed * (q.elite ? .9 : 1), d: 0, x: 0, y: 0, rem: 9999, slowT: 0, slowMul: 1, flash: 0,
-    bob: rand() * 6.28, smashCd: 1.5, stun: 0, dead: false, size: def.size };
+  var ri = (q.route || 0) % routes.length, rt = routes[ri], e = makeEnemy(q.type, q.elite, ri, q.dark);
   if (e.air) {
-    var ex = entrance[0] * TILE + 5, ey = entrance[1] * TILE + 5, sp = (rand() - .5) * 90;
-    if (entranceSide === 'L' || entranceSide === 'R') { ey = clamp(ey + sp, 10, WORLD_H - 10); ex = entranceSide === 'L' ? -8 : WORLD_W + 8; }
-    else { ex = clamp(ex + sp, 10, WORLD_W - 10); ey = entranceSide === 'T' ? -8 : WORLD_H + 8; }
+    /* flyers ignore the roads: they come in from a random point on any map edge */
+    var edge = floor(rand() * 4), ex, ey;
+    if (edge === 0) { ex = 10 + rand() * (WORLD_W - 20); ey = -8; }
+    else if (edge === 1) { ex = 10 + rand() * (WORLD_W - 20); ey = WORLD_H + 8; }
+    else if (edge === 2) { ex = -8; ey = 10 + rand() * (WORLD_H - 20); }
+    else { ex = WORLD_W + 8; ey = 10 + rand() * (WORLD_H - 20); }
     e.x = ex; e.y = ey;
     e.tx = basePos[0] + (rand() - .5) * 8; e.ty = basePos[1] + (rand() - .5) * 8;
   } else {
-    var p = pathToXY(0);
+    var p = pathToXY(rt, 0);
     e.x = p[0]; e.y = p[1];
   }
   enemies.push(e);
-  portalPulse = .6;
-  if (def.boss) { shake = max(shake, 3); haptic(30); }
+  rt.pulse = .6;
+  if (e.def.boss) { shake = max(shake, 3); haptic(30); }
+}
+/* an enraged boss calls for help */
+function spawnMinions(b) {
+  var n = b.air ? 2 : 3, k, m;
+  for (k = 0; k < n; k++) {
+    m = makeEnemy(b.air ? 4 : 0, false, b.route);
+    m.minion = true; m.x = b.x + (rand() - .5) * 8; m.y = b.y + (rand() - .5) * 8;
+    if (b.air) { m.tx = b.tx; m.ty = b.ty; } else m.d = max(0, b.d - 4 - k * 5);
+    enemies.push(m);
+  }
+  waveTotal += n;
+  burst(b.x, b.y, [16, 15, 8], 16, 40);
+}
+function enrage(e) {
+  e.enraged = true; e.speed *= 1.35; e.armor += 1;
+  pushBanner('BOSS ENRAGED!', 19);
+  floatText(e.x, e.y - 16, 'ENRAGED!', 19);
+  ring(e.x, e.y, 22, 19); shake = max(shake, 6); haptic(45); SFX.enrage();
+  spawnMinions(e);
 }
 function updateEnemies(dt) {
-  var i, e, sp, p;
+  var i, e, sp, p, rt;
   for (i = 0; i < enemies.length; i++) {
     e = enemies[i];
     if (e.dead) continue;
     if (e.flash > 0) e.flash -= dt;
     e.bob += dt * (e.air ? 7 : 5);
     if (e.slowT > 0) { e.slowT -= dt; if (e.slowT <= 0) e.slowMul = 1; }
+    if (e.def.atk && !e.def.bomb) { e.atkCd -= dt; if (e.atkCd <= 0 && e.stun <= 0) enemyAttack(e); }
     if (e.stun > 0) { e.stun -= dt; continue; }
     sp = e.speed * (e.slowT > 0 ? e.slowMul : 1);
+    if (e.def.bomb && bomberStep(e, dt, sp)) continue;
     if (e.air) {
       var dx = e.tx - e.x, dy = e.ty - e.y, dd = hypot(dx, dy);
       if (dd < 3) { leak(e); continue; }
       var st = min(dd, sp * dt);
       e.x += dx / dd * st; e.y += dy / dd * st; e.rem = dd;
     } else {
+      rt = routes[e.route];
       e.d += sp * dt;
-      if (e.d >= pathLen - 2) { leak(e); continue; }
-      p = pathToXY(e.d); e.x = p[0]; e.y = p[1]; e.rem = pathLen - e.d;
-      if (e.def.smash) { e.smashCd -= dt; if (e.smashCd <= 0) trySmash(e); }
+      if (e.d >= rt.len - 2) { leak(e); continue; }
+      p = pathToXY(rt, e.d); e.x = p[0]; e.y = p[1]; e.rem = rt.len - e.d;
     }
   }
   enemies = enemies.filter(function (q) { return !q.dead; });
 }
-/* bosses and knights bash towers next to the road; broken towers stop firing
-   until the wave ends or HEAL is cast */
-function trySmash(e) {
-  var best = null, bd = 16, j, t, d;
-  for (j = 0; j < towers.length; j++) { t = towers[j]; if (t.broken) continue; d = hypot(t.x - e.x, t.y - e.y); if (d < bd) { bd = d; best = t; } }
-  if (!best) { e.smashCd = .3; return; }
-  e.smashCd = e.def.boss ? 1.8 : 2.6;
-  e.stun = .3;
-  damageTower(best, round((e.def.boss ? 22 : 8) * (1 + wave * .04)));
-  ring(best.x, best.y, 9, 19);
-  shake = max(shake, e.def.boss ? 4 : 2);
-  SFX.smash();
-}
-function damageTower(t, dmg) {
-  t.hp = max(0, t.hp - dmg); t.hurt = .3;
-  floatText(t.x, t.y - 10, '-' + dmg, 19);
-  burst(t.x, t.y - 2, [19, 23, 11], 6, 18);
-  if (t.hp <= 0 && !t.broken) {
-    t.broken = true;
-    pushBanner('TOWER BROKEN!', 19);
-    haptic(30);
-    for (var k = 0; k < 6; k++) smoke(t.x, t.y - 3);
+/* Enemies hit the towers they pass: melee from the road, wasps and sky bosses
+   shoot, bosses smash a whole area. Damage stays until the tower is fixed
+   (FIX button) or healed with the HEAL spell. At 0 HP the tower is destroyed. */
+function nearestTower(x, y, reach) {
+  var best = null, bd = reach, j, t, d;
+  for (j = 0; j < towers.length; j++) {
+    t = towers[j];
+    if (t.drop > 0) continue;
+    d = hypot(t.x - x, t.y - y);
+    if (d < bd) { bd = d; best = t; }
   }
+  return best;
+}
+function enemyDmg(e) { return max(1, round(e.def.atk * (1 + (wave - 1) * .08) * (e.elite ? 1.5 : 1) * (e.enraged ? 1.3 : 1) * (e.dark ? 1.4 : 1))); }
+function enemyAttack(e) {
+  var def = e.def, t = nearestTower(e.x, e.y, def.ar);
+  if (!t) { e.atkCd = .2; return; }
+  e.atkCd = def.acd * (.85 + rand() * .3);
+  if (def.rng) {
+    var d = hypot(t.x - e.x, t.y - e.y);
+    eshots.push({ x: e.x, y: e.y - 5, sx: e.x, sy: e.y - 5, t: 0, dur: def.balloon ? .7 : max(.2, d / 80), tower: t, dmg: enemyDmg(e),
+      splash: def.asp || 0, big: !!def.boss || !!def.balloon, bomb: !!def.balloon });
+    if (def.balloon) SFX.fuse();
+  } else {
+    e.stun = max(e.stun, def.boss ? .45 : .25);
+    strikeTower(t, enemyDmg(e), def.asp || 0, !!def.boss);
+  }
+}
+/* bombers walk the road until a tower is in reach, then leave the road,
+   rush it and explode. Kill them first! */
+function bomberStep(e, dt, sp) {
+  if (!e.charge || towers.indexOf(e.charge) < 0) {
+    e.charge = nearestTower(e.x, e.y, e.def.ar + (e.off ? 40 : 0));
+    if (e.charge) {
+      if (!e.off) { e.off = true; floatText(e.x, e.y - 10, '!!', 5); SFX.fuse(); }
+    } else if (e.off) { bombBlast(e, null); return true; }
+    else return false;
+  }
+  var t = e.charge, dx = t.x - e.x, dy = t.y - e.y, dd = hypot(dx, dy);
+  e.fuse += dt;
+  if (rand() < dt * 12 && particles.length < 450) particles.push({ x: e.x + 2, y: e.y - 7, vx: (rand() - .5) * 8, vy: -10, g: 0, life: .25, max: .25, color: rand() < .5 ? 7 : 5, size: 1 });
+  if (dd < 5) { bombBlast(e, t); return true; }
+  var st = min(dd, sp * 1.5 * dt);
+  e.x += dx / dd * st; e.y += dy / dd * st;
+  return true;
+}
+function bombBlast(e, t) {
+  if (e.dead) return;
+  e.dead = true; e.hp = 0; waveDone++;
+  var dmg = enemyDmg(e), x = t ? t.x : e.x, y = t ? t.y : e.y, list = [], j, u;
+  for (j = 0; j < towers.length; j++) { u = towers[j]; if (u === t || hypot(u.x - x, u.y - y) <= e.def.asp) list.push(u); }
+  for (j = 0; j < list.length; j++) damageTower(list[j], list[j] === t ? dmg : round(dmg * .6), true);
+  burst(x, y, [5, 6, 7, 1, 23], 26, 55);
+  ring(x, y, e.def.asp + 4, 5); ring(x, y, 8, 7);
+  scorch(x, y);
+  shake = max(shake, 6); SFX.bomb(); haptic(40);
+}
+function strikeTower(t, dmg, splash, big) {
+  var list = [t], j, u;
+  if (splash) for (j = 0; j < towers.length; j++) { u = towers[j]; if (u !== t && hypot(u.x - t.x, u.y - t.y) <= splash) list.push(u); }
+  for (j = 0; j < list.length; j++) damageTower(list[j], j ? round(dmg * .6) : dmg, big);
+  if (big) { ring(t.x, t.y, max(9, splash), 19); shake = max(shake, 4); SFX.smash(); haptic(20); }
+  else SFX.thump();
+}
+function damageTower(t, dmg, big) {
+  if (towers.indexOf(t) < 0) return;
+  t.hp -= dmg; t.hurt = .25;
+  if (big || dmg >= 6) floatText(t.x, t.y - 10, '-' + dmg, 19);
+  burst(t.x, t.y - 2, [23, 11, 19], big ? 8 : 3, big ? 24 : 14);
+  if (!firstHurt) { firstHurt = true; pushBanner('ENEMIES HIT TOWERS!', 19); pushBanner('TAP A TOWER > FIX', 7); }
+  if (t.hp <= 0) { destroyTower(t); return; }
+  if (!t.warned && t.hp < t.maxHp * .35) { t.warned = true; floatText(t.x, t.y - 16, 'FIX ME!', 19); SFX.alarm(); haptic(25); }
+}
+function destroyTower(t) {
+  var def = TOWER_TYPES[t.type], i = cellAt(t.c, t.r), k = towers.indexOf(t), s;
+  if (k < 0) return;
+  towers.splice(k, 1); delete towerAt[i]; grid[i] = G_EMPTY;
+  if (selTower === t) selTower = null;
+  stats.lost++;
+  rubble(t.x, t.y);
+  burst(t.x, t.y, [23, 11, 6, 19, 1], 26, 50);
+  ring(t.x, t.y, 14, 19); ring(t.x, t.y, 7, 6);
+  for (s = 0; s < 6; s++) smoke(t.x, t.y - 2);
+  shake = max(shake, 7);
+  SFX.crumble(); haptic(90);
+  pushBanner(def.n + ' DESTROYED!', 19);
+}
+function updateEShots(dt) {
+  var i, s, k;
+  for (i = 0; i < eshots.length; i++) {
+    s = eshots[i];
+    if (towers.indexOf(s.tower) < 0) { s.done = true; continue; }
+    s.t += dt; k = min(1, s.t / s.dur);
+    if (s.bomb) { s.x = lerp(s.sx, s.tower.x, k); s.y = lerp(s.sy, s.tower.y - 3, k * k); }
+    else { s.x = lerp(s.sx, s.tower.x, k); s.y = lerp(s.sy, s.tower.y - 3, k) - sin(k * M.PI) * (s.big ? 10 : 4); }
+    if (k >= 1) {
+      s.done = true;
+      if (s.bomb) { burst(s.tower.x, s.tower.y, [5, 6, 7, 1], 16, 40); ring(s.tower.x, s.tower.y, s.splash, 5); scorch(s.tower.x, s.tower.y); SFX.bomb(); }
+      strikeTower(s.tower, s.dmg, s.splash, s.big);
+    }
+  }
+  if (eshots.length) eshots = eshots.filter(function (q) { return !q.done; });
 }
 function hit(e, amount, opts) {
   if (e.dead) return;
@@ -865,38 +1112,41 @@ function hit(e, amount, opts) {
   if (opts && opts.crit) burst(e.x, e.y - 2, [8, 7], 3, 18);
   SFX.hit();
   if (e.hp <= 0) kill(e);
+  else if (e.def.boss && !e.enraged && e.hp < e.maxHp * .5) enrage(e);
 }
 function kill(e) {
   if (e.dead) return;
   e.dead = true; e.hp = 0;
   waveDone++; stats.kills++;
-  var boss = !!e.def.boss;
-  combo = comboTimer > 0 ? combo + 1 : 1;
-  comboTimer = 1.1;
-  var bonus = min(5, floor((combo - 1) / 3));
-  var reward = round(e.def.reward * (e.elite ? 3 : 1) * coinMult()) + bonus;
+  var boss = !!e.def.boss, k;
+  var reward = e.minion ? 1 : max(1, round(e.def.reward * (e.elite ? 2 : 1) * (e.dark ? 1.5 : 1) * coinMult() * (1 + (wave - 1) * .02)));
   coins += reward;
-  floatText(e.x, e.y - 6, '+' + reward, combo >= 4 ? 14 : 6);
+  floatText(e.x, e.y - 6, '+' + reward, 6);
   coinFlyer(e.x, e.y);
   SFX.coin(); SFX.die(boss);
   burst(e.x, e.y, e.def.pal.concat([8]), boss ? 40 : 10, boss ? 70 : 30);
   rings.push({ x: e.x, y: e.y, r: 2, maxR: boss ? 26 : 9, life: .25, max: .25, color: 8 });
-  if (combo === 10 || combo === 20 || combo === 30) { SFX.unlock(); haptic(20); }
-  if (e.elite) { floatText(e.x, e.y - 14, 'ELITE!', 6); coinFlyer(e.x, e.y); coinFlyer(e.x, e.y); }
+  if (e.elite) { floatText(e.x, e.y - 14, 'ELITE!', 6); coinFlyer(e.x, e.y); }
+  /* a shot bomber goes off where it stands and hurts nearby enemies instead */
+  if (e.def.bomb) {
+    ring(e.x, e.y, 16, 5); burst(e.x, e.y, [5, 6, 7], 14, 40); SFX.bomb();
+    var near = enemies.filter(function (o) { return !o.dead && !o.air && hypot(o.x - e.x, o.y - e.y) <= 16; });
+    for (k = 0; k < near.length; k++) hit(near[k], 10 + wave * 2, { pierce: true });
+  }
   if (boss) {
     stats.bosses++;
     addGems(1);
     floatText(e.x, e.y - 18, '+1 GEM', 14);
     shake = max(shake, 9); slowMo = .5; whiteFlash = max(whiteFlash, .3); haptic(45);
     coinRain(8, worldToScreen(e.x, e.y)[0], clamp(worldToScreen(e.x, e.y)[1], MAP_Y + 10, MAP_B - 10));
-    if (wave >= 10) orbs.push({ x: e.x, y: e.y, life: 12, bob: 0 });
+    orbs.push({ x: e.x, y: e.y, life: 20, bob: 0 });
   }
   checkAch();
 }
 function leak(e) {
   if (e.dead) return;
   e.dead = true; waveDone++; waveLeaks++;
-  var cost = e.def.boss ? 5 : 1;
+  var cost = e.def.boss ? 6 : 1;
   lives = max(0, lives - cost);
   shake = max(shake, 6); redFlash = .6; livesPulse = .6;
   haptic(60); SFX.leak();
@@ -906,21 +1156,17 @@ function leak(e) {
 }
 function waveCleared() {
   waveActive = false;
-  var base = 10 + wave * 2, hallB = halls.length * 5, interest = min(floor(coins * .05), 5 + wave * 2), i, t;
-  var perfect = waveLeaks === 0;
-  perfectStreak = perfect ? perfectStreak + 1 : 0;
-  var pb = perfect ? min(20, perfectStreak * 2) : 0, total = base + hallB + interest + pb;
+  var base = 4 + floor(wave * .8), hallB = halls.length * 3, total = base + hallB, i, hurt = 0;
   coins += total;
   SFX.waveClear(); haptic(25);
   pushBanner('WAVE ' + wave + ' CLEAR +' + total, 15);
-  if (perfect) pushBanner('PERFECT X' + perfectStreak + '  +' + pb, 6);
-  if (interest >= 5) pushBanner('INTEREST +' + interest, 7);
-  coinRain(min(14, 4 + floor(total / 8)), 50, MAP_Y + 40);
-  for (i = 0; i < halls.length; i++) floatText(halls[i].x + 10, halls[i].y - 4, '+5', 6);
-  for (i = 0; i < towers.length; i++) {
-    t = towers[i];
-    if (t.broken || t.hp < t.maxHp) { t.broken = false; t.hp = t.maxHp; ring(t.x, t.y, 8, 14); }
-  }
+  coinRain(min(8, 2 + floor(total / 6)), 50, MAP_Y + 40);
+  for (i = 0; i < halls.length; i++) floatText(halls[i].x + 10, halls[i].y - 4, '+3', 6);
+  /* damage is NOT repaired between waves: FIX towers or cast HEAL */
+  for (i = 0; i < towers.length; i++) if (towers[i].hp < towers[i].maxHp * .6) hurt++;
+  if (hurt) pushBanner(hurt + (hurt > 1 ? ' TOWERS NEED FIX' : ' TOWER NEEDS FIX'), 19);
+  if (nightOn) { nightOn = false; addGems(1); pushBanner('DAWN! SURVIVED +1 GEM', 7); }
+  if (isNight(wave + 1)) pushBanner('NIGHT NEXT WAVE!', 16);
   if (wave > meta.best) {
     if (!stats.newBest && meta.best > 0) { pushBanner('NEW BEST WAVE! +3 GEMS', 6); addGems(3); SFX.best(); }
     stats.newBest = true;
@@ -936,7 +1182,7 @@ function waveCleared() {
 function gameOverNow() {
   if (gameState === 'over') return;
   gameState = 'over'; overT = 0;
-  selTower = null; dragBuild = null; paused = false; perkOpen = false; musicOpen = false;
+  selTower = null; dragBuild = null; dragSpell = null; spellSel = -1; paused = false; perkOpen = false; musicOpen = false;
   addGems(floor(wave / 2) + 1);
   meta.runs++; storeSet('runs', meta.runs);
   SFX.gameOver(); haptic(220);
@@ -947,15 +1193,25 @@ function gameOverNow() {
 function towerRange(t) { return TOWER_TYPES[t.type].range + 3 * t.level; }
 function towerDmg(t) { return TOWER_TYPES[t.type].dmg * DMG[t.level] * (1 + overcharge) * dmgMult(); }
 function upgradeCost(t) { return round(TOWER_TYPES[t.type].cost * (.75 + .5 * t.level)); }
-function sellValue(t) { return floor(t.spent * .6); }
+function sellValue(t) { return floor(t.spent * .5); }
 function towerMaxHp(t) { return round(TOWER_TYPES[t.type].hp * hpMult() * (1 + .5 * t.level)); }
+function repairCost(t) { return t.hp >= t.maxHp ? 0 : max(1, ceil((1 - t.hp / t.maxHp) * t.spent * .45)); }
+function repairTower(t) {
+  var cost = repairCost(t);
+  if (!cost) { floatText(t.x, t.y - 8, 'FULL HP', 7); SFX.tap(); return; }
+  if (coins < cost) { floatText(t.x, t.y - 8, 'NEED ' + cost, 19); coinFlash = .5; SFX.deny(); return; }
+  coins -= cost; t.hp = t.maxHp; t.warned = false;
+  floatText(t.x, t.y - 10, 'FIXED!', 14);
+  ring(t.x, t.y, 9, 14); burst(t.x, t.y, [13, 14, 8], 10, 22);
+  SFX.repair(); haptic(12);
+}
 function tryBuild(type, c, r) {
   var def = TOWER_TYPES[type], i = cellAt(c, r), wx = c * TILE + 5, wy = r * TILE + 5;
   if (!unlockedT[type]) return false;
   if (grid[i] !== G_EMPTY) { floatText(wx, wy, grid[i] === G_ROAD ? 'ROAD' : 'BLOCKED', 3); SFX.deny(); return false; }
   if (zoneOf[i] > zonesUnlocked) { floatText(wx, wy, 'OPENS W' + (zoneOf[i] === 2 ? ZONE2_WAVE : ZONE3_WAVE), 19); SFX.deny(); return false; }
   if (coins < def.cost) { floatText(wx, wy, 'NEED ' + def.cost, 19); coinFlash = .5; SFX.deny(); return false; }
-  var t = { type: type, level: 0, mode: 0, spent: def.cost, x: wx, y: wy, c: c, r: r, cd: .3, recoil: 0, hurt: 0, drop: .3, broken: false };
+  var t = { type: type, level: 0, mode: 0, spent: def.cost, x: wx, y: wy, c: c, r: r, cd: .3, recoil: 0, hurt: 0, drop: .3, rage: 0, warned: false };
   t.maxHp = towerMaxHp(t); t.hp = t.maxHp;
   towers.push(t); towerAt[i] = t; grid[i] = G_TOWER;
   coins -= def.cost; stats.built++;
@@ -972,7 +1228,8 @@ function upgradeTower(t) {
   var cost = upgradeCost(t);
   if (coins < cost) { floatText(t.x, t.y - 8, 'NEED ' + cost, 19); coinFlash = .5; SFX.deny(); return; }
   coins -= cost; t.spent += cost; t.level++;
-  t.maxHp = towerMaxHp(t); t.hp = t.maxHp; t.broken = false;
+  var oldMax = t.maxHp;
+  t.maxHp = towerMaxHp(t); t.hp = min(t.maxHp, t.hp + (t.maxHp - oldMax)); /* upgrading adds HP but does not repair */
   floatText(t.x, t.y - 10, 'LV' + (t.level + 1) + '!', 6);
   ring(t.x, t.y, 11, 7); ring(t.x, t.y, 6, 6);
   burst(t.x, t.y, [6, 7, 8], 16, 30);
@@ -997,24 +1254,26 @@ function pickTarget(t, def, range) {
     if (e.dead || (e.air && !def.air)) continue;
     d = hypot(e.x - t.x, e.y - t.y);
     if (d > range || d < mr) continue;
+    if (e.def.shadow && d > range * .6) continue; /* shades can only be seen up close */
     v = mode === 0 ? -e.rem : mode === 1 ? e.rem : mode === 2 ? e.hp : mode === 3 ? -e.hp : -d;
     if (!best || v > bv) { best = e; bv = v; }
   }
   return best;
 }
 function updateTowers(dt) {
-  var rage = rageT > 0 ? .5 : 1, i, t, def, range, target, dmg, crit;
+  var i, t, def, range, target, dmg, crit;
   for (i = 0; i < towers.length; i++) {
     t = towers[i]; def = TOWER_TYPES[t.type];
     if (t.recoil > 0) t.recoil -= dt;
     if (t.hurt > 0) t.hurt -= dt;
-    if (t.broken) { if (rand() < dt * 2.5) smoke(t.x, t.y - 4); continue; }
+    if (t.rage > 0) t.rage = max(0, t.rage - dt);
+    if (t.hp < t.maxHp * .35 && rand() < dt * 2) smoke(t.x, t.y - 4);
     t.cd -= dt;
     if (t.cd > 0 || t.drop > 0) continue;
     range = towerRange(t);
     target = pickTarget(t, def, range);
     if (!target) { t.cd = .08; continue; }
-    t.cd = def.cd * (1 - .08 * t.level) * rage;
+    t.cd = def.cd * (1 - .08 * t.level) * (t.rage > 0 ? .5 : 1);
     t.recoil = .1;
     dmg = towerDmg(t);
     crit = rand() < .05 + .03 * t.level;
@@ -1070,7 +1329,7 @@ function explode(p) {
   var mort = p.kind === 'mortar';
   ring(p.tx, p.ty, p.splash, mort ? 5 : 17);
   burst(p.tx, p.ty, mort ? [5, 6, 23, 1] : [17, 24, 23], mort ? 14 : 7, mort ? 40 : 24);
-  if (mort) { shake = max(shake, 3); SFX.boom(); scorch(p.tx, p.ty); }
+  if (mort) { shake = max(shake, 3); SFX.boom(); scorch(p.tx, p.ty); softBuzz(); }
 }
 function updateProjectiles(dt) {
   var i, p, dx, dy, d, step, k;
@@ -1100,34 +1359,59 @@ function updateProjectiles(dt) {
 }
 
 /* ================= spells + orbs ================= */
-function castSpell(i) {
-  var s = SPELLS[i], k, e, t;
+/* Spells cost coins (no timers) and hit an area around the point you tap:
+   LIGHTNING and RAGE 6 tiles, HEAL 10 tiles. Boss orbs give free casts. */
+function spellPrice(i) { return freeSpells > 0 ? 0 : SPELLS[i].cost; }
+function armSpell(i) {
+  var s = SPELLS[i];
   if (!unlockedS[i]) { pushBanner(s.n + ' AT WAVE ' + s.unlock, 19); SFX.deny(); return; }
-  if (gameState !== 'play') return;
-  if (spellCd[i] > 0) { pushBanner(s.n + ' READY IN ' + ceil(spellCd[i]) + 'S', 3); SFX.deny(); return; }
+  if (spellSel === i) { spellSel = -1; SFX.tap(); return; }
+  if (s.id === 'lightning' && nightOn) { pushBanner('NO LIGHTNING AT NIGHT', 3); SFX.deny(); return; }
+  if (coins < spellPrice(i)) { pushBanner(s.n + ' NEEDS ' + s.cost, 19); coinFlash = .5; SFX.deny(); return; }
+  spellSel = i; selTower = null;
+  pushBanner('TAP MAP TO CAST ' + s.n, s.color);
+  SFX.tap();
+}
+function castSpellAt(i, wx, wy) {
+  var s = SPELLS[i], k, e, t, list = [], price = spellPrice(i), keepIn;
+  if (gameState !== 'play' || !unlockedS[i]) return false;
+  if (s.id === 'lightning' && nightOn) { pushBanner('NO LIGHTNING AT NIGHT', 3); SFX.deny(); spellSel = -1; return false; }
+  if (coins < price) { pushBanner(s.n + ' NEEDS ' + s.cost, 19); coinFlash = .5; SFX.deny(); spellSel = -1; return false; }
   if (s.id === 'lightning') {
-    if (!enemies.length) { pushBanner('NO ENEMIES YET', 3); SFX.deny(); return; }
-    var list = enemies.slice();
+    for (k = 0; k < enemies.length; k++) { e = enemies[k]; if (!e.dead && hypot(e.x - wx, e.y - wy) <= s.rad) list.push(e); }
+    if (!list.length) { floatText(wx, wy, 'NO ENEMIES HERE', 3); SFX.deny(); return false; }
     for (k = 0; k < list.length; k++) {
       e = list[k];
       if (e.dead) continue;
       zap(e.x + (rand() - .5) * 16, e.y - 70, e.x, e.y, 22, .35);
       burst(e.x, e.y, [22, 8, 21], 6, 26);
-      hit(e, max(20 + wave * 3, e.maxHp * (e.def.boss ? .15 : .5)), { pierce: true });
+      e.stun = max(e.stun, e.def.boss ? .4 : 1.2);
+      hit(e, max(40 + wave * 6, e.maxHp * (e.def.boss ? .22 : .65)), { pierce: true });
     }
-    whiteFlash = .45; shake = max(shake, 7); SFX.lightning(); haptic(60);
+    whiteFlash = .35; shake = max(shake, 7); SFX.lightning(); haptic(80);
   } else if (s.id === 'heal') {
-    lives = min(maxLives, lives + 3); livesPulse = .8;
-    for (k = 0; k < towers.length; k++) { t = towers[k]; t.broken = false; t.hp = t.maxHp; ring(t.x, t.y, 9, 14); burst(t.x, t.y, [13, 14, 8], 5, 16); }
-    floatText(basePos[0], basePos[1] - 18, '+3 LIVES', 14);
-    greenFlash = .45; SFX.heal(); haptic(30);
+    for (k = 0; k < towers.length; k++) { t = towers[k]; if (t.hp < t.maxHp && hypot(t.x - wx, t.y - wy) <= s.rad) list.push(t); }
+    keepIn = hypot(basePos[0] - wx, basePos[1] - wy) <= s.rad && lives < maxLives;
+    if (!list.length && !keepIn) { floatText(wx, wy, 'NOTHING TO HEAL', 3); SFX.deny(); return false; }
+    for (k = 0; k < list.length; k++) {
+      t = list[k]; t.hp = t.maxHp; t.warned = false;
+      ring(t.x, t.y, 9, 14); burst(t.x, t.y, [13, 14, 8], 6, 18); floatText(t.x, t.y - 10, 'FULL', 14);
+    }
+    if (keepIn) { lives = min(maxLives, lives + 3); livesPulse = .8; floatText(basePos[0], basePos[1] - 18, '+3 LIVES', 14); }
+    greenFlash = .35; SFX.heal(); haptic(30);
   } else {
-    rageT = 8;
-    for (k = 0; k < towers.length; k++) ring(towers[k].x, towers[k].y, 10, 19);
-    redFlash = .3; shake = max(shake, 4); SFX.rage(); haptic(40);
+    for (k = 0; k < towers.length; k++) { t = towers[k]; if (hypot(t.x - wx, t.y - wy) <= s.rad) list.push(t); }
+    if (!list.length) { floatText(wx, wy, 'NO TOWERS HERE', 3); SFX.deny(); return false; }
+    for (k = 0; k < list.length; k++) { t = list[k]; t.rage = 10; t.cd = min(t.cd, .1); ring(t.x, t.y, 10, 19); }
+    zones.push({ x: wx, y: wy, r: s.rad, c: 19, life: 10, max: 10 });
+    shake = max(shake, 4); SFX.rage(); haptic(40);
   }
-  spellCd[i] = s.cd; stats.spells++;
+  rings.push({ x: wx, y: wy, r: 4, maxR: s.rad, life: .5, max: .5, color: s.color });
+  if (price === 0) { freeSpells--; floatText(wx, wy - 12, 'FREE!', 16); }
+  else { coins -= price; floatText(wx, wy - 12, '-' + price, 3); }
+  spellSel = -1; stats.spells++;
   pushBanner(s.n + '!', s.color);
+  return true;
 }
 function cardVisible(k) { var x = k * CARD_STEP - cardScroll; return x >= -2 && x <= W - CARD_STEP + 2; }
 function spellReady(i) {
@@ -1142,11 +1426,11 @@ function updateOrbs(dt) {
 function collectOrb(i) {
   var o = orbs[i], k;
   orbs.splice(i, 1);
-  for (k = 0; k < 3; k++) spellCd[k] = 0;
-  coins += 15;
-  floatText(o.x, o.y - 10, '+15', 6);
-  coinFlyer(o.x, o.y);
-  pushBanner('SPELLS RECHARGED!', 16);
+  freeSpells = min(3, freeSpells + 1);
+  for (k = 0; k < 3; k++) if (unlockedS[k]) spellGlow[k] = 1.2;
+  if (!cardVisible(5)) arrowPulse = 3;
+  floatText(o.x, o.y - 10, 'FREE SPELL', 16);
+  pushBanner('FREE SPELL! (' + freeSpells + ')', 16);
   ring(o.x, o.y, 16, 16); burst(o.x, o.y, [16, 15, 8], 18, 40);
   SFX.orb(); haptic(25);
 }
@@ -1159,8 +1443,8 @@ function checkUnlocks(nextWave, silent) {
     if (!silent) queuePopup({ kind: 'tower', idx: i, head: 'NEW TOWER', title: TOWER_TYPES[i].n, text: TOWER_TYPES[i].d, icon: TOWER_TYPES[i].sprites[0], color: 6 });
   }
   for (i = 0; i < SPELLS.length; i++) if (!unlockedS[i] && nextWave >= SPELLS[i].unlock) {
-    unlockedS[i] = true; spellCd[i] = 0;
-    if (!silent) queuePopup({ kind: 'spell', idx: i, head: 'NEW SPELL', title: SPELLS[i].n, text: SPELLS[i].d + ' SWIPE CARDS TO CAST.', icon: SPELLS[i].icon, color: SPELLS[i].color });
+    unlockedS[i] = true;
+    if (!silent) queuePopup({ kind: 'spell', idx: i, head: 'NEW SPELL', title: SPELLS[i].n, text: SPELLS[i].d + ' TAP CARD THEN MAP.', icon: SPELLS[i].icon, color: SPELLS[i].color });
   }
   if (zonesUnlocked < 2 && nextWave >= ZONE2_WAVE) unlockZone(2, silent);
   if (zonesUnlocked < 3 && nextWave >= ZONE3_WAVE) unlockZone(3, silent);
@@ -1172,9 +1456,9 @@ function unlockZone(z, silent) {
   paintLocks();
   if (silent) return;
   lockFade = { c: fc, t: 1 };
-  coins += 50;
-  floatText(basePos[0], basePos[1] - 20, '+50', 6);
-  pushBanner('ZONE ' + z + ' OPEN  +50', 15);
+  coins += 30;
+  floatText(basePos[0], basePos[1] - 20, '+30', 6);
+  pushBanner('ZONE ' + z + ' OPEN  +30', 15);
   spawnHall(z);
   SFX.unlock(); haptic(25);
 }
@@ -1200,7 +1484,7 @@ function spawnHall(z) {
   for (dy = 0; dy < 2; dy++) for (dx = 0; dx < 2; dx++) grid[cellAt(spot[0] + dx, spot[1] + dy)] = G_HALL;
   var h = { x: spot[0] * TILE, y: spot[1] * TILE };
   halls.push(h);
-  pushBanner('TOWN HALL: +5 EACH WAVE', 6);
+  pushBanner('TOWN HALL: +3 EACH WAVE', 6);
   ring(h.x + 10, h.y + 10, 16, 6);
   burst(h.x + 10, h.y + 10, [6, 7, 8], 20, 36);
 }
@@ -1216,6 +1500,8 @@ function updateEffects(dt) {
   beams = beams.filter(function (q) { return q.life > 0; });
   for (i = 0; i < flashes.length; i++) flashes[i].life -= dt;
   flashes = flashes.filter(function (q) { return q.life > 0; });
+  for (i = 0; i < zones.length; i++) zones[i].life -= dt;
+  if (zones.length) zones = zones.filter(function (q) { return q.life > 0; });
 }
 function update(dt) {
   var i;
@@ -1232,17 +1518,12 @@ function update(dt) {
         if (queue.length && ENEMY_TYPES[queue[0].type].boss) { SFX.bossWarn(); pushBanner('BOSS INCOMING!', 19); }
       }
     }
-    for (i = 0; i < 3; i++) if (unlockedS[i] && spellCd[i] > 0) {
-      spellCd[i] -= dt;
-      if (spellCd[i] <= 0) { spellCd[i] = 0; spellReady(i); }
-    }
     if (lives <= 5) SFX.heartbeat();
   }
-  if (rageT > 0) rageT = max(0, rageT - dt);
-  if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 0; }
   updateTowers(dt);
   updateEnemies(dt);
   updateProjectiles(dt);
+  updateEShots(dt);
   updateOrbs(dt);
   updateEffects(dt);
   if (waveActive && !queue.length && !enemies.length && gameState === 'play') waveCleared();
@@ -1273,11 +1554,19 @@ function tickUI(dt) {
   }
   coinPulse = max(0, coinPulse - dt); coinFlash = max(0, coinFlash - dt); livesPulse = max(0, livesPulse - dt); gemPulse = max(0, gemPulse - dt);
   whiteFlash = max(0, whiteFlash - dt * 1.6); greenFlash = max(0, greenFlash - dt * 1.4); redFlash = max(0, redFlash - dt * 1.5);
-  portalPulse = max(0, portalPulse - dt * 2); shake = max(0, shake - dt * 18);
+  for (i = 0; i < routes.length; i++) routes[i].pulse = max(0, routes[i].pulse - dt * 2);
+  shake = max(0, shake - dt * 18);
+  /* chime when you can afford a spell again */
+  if (gameState === 'play') for (i = 0; i < 3; i++) {
+    var aff = unlockedS[i] && coins >= spellPrice(i) && !(nightOn && SPELLS[i].id === 'lightning');
+    if (aff && !spellAff[i] && realTime > spellChime[i]) { spellReady(i); spellChime[i] = realTime + 10; }
+    spellAff[i] = aff;
+  }
   sellArmed = max(0, sellArmed - dt); infoT = max(0, infoT - dt); cardPulseT = max(0, cardPulseT - dt); arrowPulse = max(0, arrowPulse - dt);
   for (i = 0; i < 3; i++) spellGlow[i] = max(0, spellGlow[i] - dt);
   if (lockFade) { lockFade.t -= dt * .9; if (lockFade.t <= 0) lockFade = null; }
   if (gameState === 'over') overT += dt;
+  nightLvl += ((nightOn && gameState !== 'title' ? 1 : 0) - nightLvl) * min(1, dt * 1.5);
   if (selTower && towers.indexOf(selTower) < 0) selTower = null;
 }
 function startGame() {
@@ -1289,8 +1578,33 @@ function startGame() {
   SFX.unlock(); haptic(15);
   if (!meta.tut) { tutStep = 1; pushBanner('DRAG MAP  PINCH ZOOM', 8); pushBanner('TAP GRASS TO BUILD', 7); }
   else pushBanner('DEFEND THE KEEP!', 6);
+  pushBanner(routes.length + ' ROADS TO YOUR KEEP!', 19);
 }
-function restart() { try { window.location.reload(); } catch (e) {} }
+/* play again: reset everything in place and roll a brand new map
+   (no page reload, which is unreliable inside the Android WebView) */
+function restart() {
+  towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = [];
+  particles = []; rings = []; texts = []; beams = []; flashes = []; flyers = [];
+  unlockedT = [false, false, false, false, false]; unlockedS = [false, false, false];
+  spellGlow = [0, 0, 0]; spellAff = [false, false, false]; spellChime = [0, 0, 0]; spellSel = -1; dragSpell = null; freeSpells = 0;
+  waveActive = false; nextWaveTimer = 0; spawnTimer = 0; queue = []; waveTotal = 0; waveDone = 0; waveLeaks = 0;
+  slowMo = 0; shake = 0; redFlash = 0; whiteFlash = 0; greenFlash = 0;
+  selected = 0; selTower = null; sellArmed = 0; infoT = 0; dragBuild = null;
+  popupQ = []; popup = null; popupT = 0; perkOpen = false; musicOpen = false; paused = false;
+  bannerQ = []; bannerCur = null;
+  stats = { kills: 0, bosses: 0, built: 0, gemsRun: 0, newBest: false, spells: 0, lost: 0 };
+  wave = 0; zonesUnlocked = 1; overcharge = 0; scorchCount = 0; rubbleCount = 0;
+  tutStep = 0; lockFade = null; firstAirShown = false; firstHurt = false; firstBomber = false; firstBalloon = false;
+  nightOn = false; nightLvl = 0; cardScroll = 0; cardTarget = 0; cardPulseT = 0; arrowPulse = 0;
+  tapTrack.t = null; tapTrack.n = 0; gest = null; pinch = null; ptrs = {};
+  seed = (M.random() * 2147483646 + 1) | 0;
+  buildMap(); paintMap(); paintLocks();
+  coins = startCoins(); lives = startLives(); maxLives = lives + 10; shownCoins = coins;
+  checkUnlocks(1, true);
+  camTween = null; camVX = camVY = 0; zoomIdx = 0; zoom = ZOOMS[0]; clampCam();
+  overT = 0; gameState = 'title';
+  startGame();
+}
 
 /* ================= music bridge + browser fallback ================= */
 window.__music = window.__music || { playing: false, muted: false, name: '', volume: 70 };
@@ -1426,12 +1740,12 @@ function handleMusicClick(x, y) {
 }
 
 /* ================= render: world layer ================= */
-function drawPortal() {
-  var g = screen, cx = entrance[0] * TILE + 5, cy = entrance[1] * TILE + 5, k;
-  var vert = entranceSide === 'L' || entranceSide === 'R';
-  var ex = entranceSide === 'L' ? 0 : entranceSide === 'R' ? WORLD_W : cx;
-  var ey = entranceSide === 'T' ? 0 : entranceSide === 'B' ? WORLD_H : cy;
-  var pulse = .5 + .5 * sin(realTime * 4) + portalPulse;
+function drawPortal(rt) {
+  var g = screen, cx = rt.ent[0] * TILE + 5, cy = rt.ent[1] * TILE + 5, k, side = rt.side;
+  var vert = side === 'L' || side === 'R';
+  var ex = side === 'L' ? 0 : side === 'R' ? WORLD_W : cx;
+  var ey = side === 'T' ? 0 : side === 'B' ? WORLD_H : cy;
+  var pulse = .5 + .5 * sin(realTime * 4) + rt.pulse;
   for (k = 3; k >= 0; k--) {
     g.globalAlpha = clamp(.16 + .08 * pulse, 0, 1);
     var w = vert ? 4 + k * 3 : 14 + k * 4, h = vert ? 14 + k * 4 : 4 + k * 3;
@@ -1442,12 +1756,23 @@ function drawPortal() {
   else { fill(g, cx - 9, ey - 2, 3, 4, 23); fill(g, cx + 6, ey - 2, 3, 4, 23); }
 }
 function drawRouteHint() {
-  var g = screen, off = (realTime * 26) % 34, d, p;
+  var g = screen, off = (realTime * 26) % 34, d, p, j;
   g.globalAlpha = .5;
-  for (d = off; d < pathLen; d += 34) { p = pathToXY(d); if (inView(p[0], p[1], 4)) fill(g, p[0] - 1, p[1] - 1, 2, 2, 8); }
+  for (j = 0; j < routes.length; j++) for (d = off; d < routes[j].len; d += 34) { p = pathToXY(routes[j], d); if (inView(p[0], p[1], 4)) fill(g, p[0] - 1, p[1] - 1, 2, 2, 8); }
+  g.globalAlpha = 1;
+}
+function drawZones() {
+  var g = screen, i, z;
+  for (i = 0; i < zones.length; i++) {
+    z = zones[i];
+    g.globalAlpha = (.07 + .04 * sin(realTime * 8)) * min(1, z.life);
+    disc(g, z.x, z.y, z.r, z.c);
+    g.globalAlpha = .45 * min(1, z.life); circle(g, z.x, z.y, z.r, z.c);
+  }
   g.globalAlpha = 1;
 }
 function drawBuildHints() {
+  if (spellSel >= 0 || dragSpell) return;
   if (!(dragBuild || (selected >= 0 && !selTower && !waveActive && gameState === 'play'))) return;
   var g = screen, c, r;
   var c0 = max(0, floor(camX / TILE)), c1 = min(COLS - 1, floor((camX + W / zoom) / TILE));
@@ -1493,8 +1818,8 @@ function drawTowers() {
     yoff = t.drop > 0 ? -pow(t.drop / .3, 2) * 16 : 0;
     g.globalAlpha = .28; fill(g, t.x - 4, t.y + 3, 8, 2, 1); g.globalAlpha = 1;
     drawSprite(g, def.sprites[t.level], t.x - 5, t.y - 6 + yoff + (t.recoil > 0 ? 1 : 0), 10);
-    if (t.broken) { g.globalAlpha = .55; fill(g, t.x - 5, t.y - 6, 10, 10, 1); g.globalAlpha = 1; }
-    else if (rageT > 0) { g.globalAlpha = .18 + .12 * sin(realTime * 14 + i); fill(g, t.x - 5, t.y - 6, 10, 10, 19); g.globalAlpha = 1; }
+    if (t.rage > 0) { g.globalAlpha = .18 + .12 * sin(realTime * 14 + i); fill(g, t.x - 5, t.y - 6, 10, 10, 19); g.globalAlpha = 1; }
+    if (t.hp < t.maxHp * .35 && (realTime * 5 | 0) % 2) { g.globalAlpha = .35; fill(g, t.x - 5, t.y - 6, 10, 10, 19); g.globalAlpha = 1; }
     if (t.hurt > 0) { g.globalAlpha = min(1, t.hurt * 1.6); fill(g, t.x - 5, t.y - 6, 10, 10, 19); g.globalAlpha = 1; }
     for (p = 0; p < t.level; p++) fill(g, t.x - t.level + p * 2, t.y + 5, 1, 1, t.level === MAX_LEVEL ? 7 : 6);
     if (t.hp < t.maxHp) {
@@ -1524,12 +1849,32 @@ function drawEnemies(airPass) {
       circle(g, e.x, ey + size / 2, size * .7, e.elite ? 6 : 19);
       g.globalAlpha = 1;
     }
-    if (e.air) {
+    if (e.air && !e.def.balloon) {
       var flap = sin(e.bob * 2.5) * 2;
       fill(g, ex - 3, ey + size / 2 - 2 + flap, 3, 1, 22);
       fill(g, ex + size, ey + size / 2 - 2 - flap, 3, 1, 22);
     }
-    drawSprite(g, e.def.sprite, ex, ey, size);
+    if (e.def.balloon) {
+      var bx = e.x, by = ey + 4;
+      disc(g, bx, by, 6, 19);
+      fill(g, bx - 1, by - 6, 2, 12, 20); fill(g, bx - 4, by - 2, 1, 4, 20); fill(g, bx + 3, by - 2, 1, 4, 20);
+      fill(g, bx - 2, by - 4, 1, 1, 8);
+      fill(g, bx - 3, by + 6, 1, 3, 1); fill(g, bx + 2, by + 6, 1, 3, 1);
+      fill(g, bx - 3, by + 9, 6, 3, 3); fill(g, bx - 3, by + 9, 6, 1, 24);
+      fill(g, bx - 1, by + 12, 2, 2, 1);
+    } else {
+      if (e.def.shadow) g.globalAlpha = .45 + .15 * sin(realTime * 5 + i);
+      drawSprite(g, e.def.sprite, ex, ey, size);
+      g.globalAlpha = 1;
+    }
+    if (e.def.bomb) {
+      fill(g, e.x - 2, ey - 3, 4, 4, 1); fill(g, e.x - 1, ey - 2, 1, 1, 23);
+      fill(g, e.x + 1, ey - 5, 1, 2, 24);
+      if ((realTime * (e.off ? 16 : 6) | 0) % 2) fill(g, e.x + 1, ey - 6, 1, 1, e.off ? 19 : 7);
+    }
+    if (e.dark && !e.def.shadow) { g.globalAlpha = .5; fill(g, ex + 1, ey + 1, size - 2, size - 2, 1); g.globalAlpha = 1; }
+    if (e.dark) { fill(g, e.x - 2, ey + 3, 1, 1, 16); fill(g, e.x + 1, ey + 3, 1, 1, 16); }
+    if (e.enraged && (realTime * 6 | 0) % 2) { g.globalAlpha = .3; fill(g, ex + 1, ey + 1, size - 2, size - 2, 19); g.globalAlpha = 1; }
     if (e.flash > 0) { g.globalAlpha = .7; fill(g, ex + 1, ey + 1, size - 2, size - 2, 8); g.globalAlpha = 1; }
     else if (e.slowT > 0) { g.globalAlpha = .28; fill(g, ex + 1, ey + 1, size - 2, size - 2, 22); g.globalAlpha = 1; }
     if (e.hp < e.maxHp || e.def.boss) {
@@ -1554,6 +1899,55 @@ function drawProjectiles() {
       fill(g, p.x - 1, p.y - 1, 2, 2, 1); fill(g, p.x - 1, p.y - 1, 1, 1, 17);
     }
   }
+}
+var nightCanvas = makeCanvas(WORLD_W, WORLD_H), nightCtx = nightCanvas.getContext('2d');
+function nightLight(g, x, y, r) {
+  var gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(.55, 'rgba(0,0,0,.8)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+/* night: darkness over the battlefield, light only around the keep, towers and blasts */
+function drawNight() {
+  if (nightLvl < .02) return;
+  var g = nightCtx, i, t, e, ey;
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, WORLD_W, WORLD_H);
+  g.fillStyle = 'rgba(6,4,24,' + (.74 * nightLvl).toFixed(3) + ')';
+  g.fillRect(0, 0, WORLD_W, WORLD_H);
+  g.globalCompositeOperation = 'destination-out';
+  nightLight(g, basePos[0], basePos[1], 30 + sin(realTime * 3) * 1.5);
+  for (i = 0; i < towers.length; i++) { t = towers[i]; nightLight(g, t.x, t.y, (t.rage > 0 ? 22 : 15) + t.level * 2); }
+  for (i = 0; i < halls.length; i++) nightLight(g, halls[i].x + 10, halls[i].y + 10, 14);
+  for (i = 0; i < projectiles.length; i++) nightLight(g, projectiles[i].x, projectiles[i].y, 7);
+  for (i = 0; i < rings.length; i++) if (rings[i].life > rings[i].max * .4) nightLight(g, rings[i].x, rings[i].y, min(30, rings[i].maxR + 4));
+  for (i = 0; i < orbs.length; i++) nightLight(g, orbs[i].x, orbs[i].y - 8, 12);
+  g.globalCompositeOperation = 'source-over';
+  screen.drawImage(nightCanvas, 0, 0);
+  /* glowing eyes so you can still see what is coming */
+  for (i = 0; i < enemies.length; i++) {
+    e = enemies[i];
+    if (e.dead || !inView(e.x, e.y, 10)) continue;
+    ey = e.y - e.size / 2 + 3 - (e.air ? 5 : 1);
+    if (e.def.shadow && (realTime * 3 + i | 0) % 3 === 0) continue;
+    fill(screen, e.x - 2, ey, 1, 1, e.dark ? 16 : 19);
+    fill(screen, e.x + 1, ey, 1, 1, e.dark ? 16 : 19);
+  }
+}
+function drawEShots() {
+  var g = screen, i, s;
+  for (i = 0; i < eshots.length; i++) {
+    s = eshots[i];
+    if (s.bomb) { fill(g, s.x - 1, s.y - 1, 3, 3, 1); fill(g, s.x, s.y - 2, 1, 1, (realTime * 12 | 0) % 2 ? 7 : 5); }
+    else { fill(g, s.x - 1, s.y - 1, s.big ? 3 : 2, s.big ? 3 : 2, s.big ? 19 : 5); fill(g, s.x, s.y, 1, 1, 7); }
+  }
+}
+function drawSpellGhost() {
+  if (!dragSpell || dragSpell.y < MAP_Y || dragSpell.y >= MAP_B) return;
+  var g = screen, s = SPELLS[dragSpell.s], w = screenToWorld(dragSpell.x, dragSpell.y), ok = coins >= spellPrice(dragSpell.s), c = ok ? s.color : 19;
+  g.globalAlpha = .15; disc(g, w[0], w[1], s.rad, c);
+  g.globalAlpha = .85; circle(g, w[0], w[1], s.rad, c);
+  g.globalAlpha = .9; drawSprite(g, s.icon, w[0] - 5, w[1] - 5, 10);
+  g.globalAlpha = 1;
 }
 function drawOrbs() {
   var g = screen;
@@ -1600,9 +1994,10 @@ function drawWorld() {
   g.drawImage(mapCanvas, 0, 0);
   if (zonesUnlocked < 3) g.drawImage(lockCanvas, 0, 0);
   if (lockFade) { g.globalAlpha = clamp(lockFade.t, 0, 1); g.drawImage(lockFade.c, 0, 0); g.globalAlpha = 1; }
-  drawPortal();
+  for (var i = 0; i < routes.length; i++) drawPortal(routes[i]);
   if (!waveActive && gameState !== 'over') drawRouteHint();
   drawBuildHints();
+  drawZones();
   drawHalls();
   drawKeep();
   drawRanges();
@@ -1610,9 +2005,12 @@ function drawWorld() {
   drawEnemies(false);
   drawEnemies(true);
   drawProjectiles();
+  drawEShots();
+  drawNight();
   drawOrbs();
   drawEffects();
   drawGhost();
+  drawSpellGhost();
 }
 
 /* ================= render: screen layer ================= */
@@ -1625,17 +2023,32 @@ function mapBtn(b, ic, on) {
   icon(ic, b.x + ((b.w - rows[0].length) >> 1), b.y + ((b.h - rows.length) >> 1), on ? 7 : 3);
 }
 function drawInfoLine() {
-  var s = null, d, t;
-  if (selTower) {
+  var s = null, d, t, col = 7;
+  if (dragSpell || spellSel >= 0) {
+    var si = dragSpell ? dragSpell.s : spellSel, sp = SPELLS[si], pr = spellPrice(si);
+    s = (dragSpell ? 'DROP: ' : 'TAP MAP: ') + sp.n + ' ' + (pr ? pr : 'FREE'); col = sp.color;
+  } else if (selTower) {
     t = selTower; d = TOWER_TYPES[t.type];
-    s = t.broken ? 'BROKEN - FIX AT WAVE END' : d.n + ' LV' + (t.level + 1) + ' DMG ' + round(towerDmg(t)) + ' R' + towerRange(t);
+    s = d.n + ' LV' + (t.level + 1) + ' HP ' + max(0, ceil(t.hp)) + '/' + t.maxHp;
+    if (t.hp < t.maxHp * .35) col = 19;
   } else if (dragBuild) { d = TOWER_TYPES[dragBuild.type]; s = d.n + ' ' + d.cost + ' ' + d.tag; }
   else if (infoT > 0 && selected >= 0) { d = TOWER_TYPES[selected]; s = d.n + ' ' + d.cost + ' ' + d.tag; }
   if (!s) return;
   var y = MAP_B - 10;
   screen.globalAlpha = .85; fill(screen, 0, y, W, 10, 1); screen.globalAlpha = 1;
   fill(screen, 0, y, W, 1, 3);
-  text(s, 50, y + 3, selTower && selTower.broken ? 19 : 7);
+  text(s, 50, y + 3, col);
+}
+function drawBossBar() {
+  var b = null, i, e;
+  for (i = 0; i < enemies.length; i++) { e = enemies[i]; if (!e.dead && e.def.boss && (!b || e.hp > b.hp)) b = e; }
+  if (!b) return;
+  var g = screen, y = MAP_Y + 2, ratio = clamp(b.hp / b.maxHp, 0, 1);
+  g.globalAlpha = .8; fill(g, 1, y - 1, 86, 7, 1); g.globalAlpha = 1;
+  text(b.enraged ? 'RAGE' : 'BOSS', 10, y, b.enraged && (realTime * 6 | 0) % 2 ? 20 : 19);
+  fill(g, 19, y, 66, 5, 2);
+  fill(g, 19, y, 66 * ratio, 5, b.enraged ? 20 : 19);
+  fill(g, 52, y, 1, 5, 1);
 }
 function drawMapOverlay() {
   var g = screen, i, z;
@@ -1667,7 +2080,7 @@ function drawMapOverlay() {
   if (whiteFlash > 0) { g.globalAlpha = min(.8, whiteFlash); fill(g, 0, MAP_Y, W, MAP_H, 8); }
   if (greenFlash > 0) { g.globalAlpha = greenFlash * .45; fill(g, 0, MAP_Y, W, MAP_H, 14); }
   if (redFlash > 0) { g.globalAlpha = min(1, redFlash * .6); edgeFrame(19, 4); }
-  if (rageT > 0) { g.globalAlpha = .25 + .15 * sin(realTime * 10); edgeFrame(19, 2); }
+  if (spellSel >= 0) { g.globalAlpha = .35 + .2 * sin(realTime * 8); edgeFrame(SPELLS[spellSel].color, 2); }
   if (lives <= 5 && waveActive && gameState === 'play') { g.globalAlpha = .15 + .15 * sin(realTime * 6); edgeFrame(19, 3); }
   g.globalAlpha = 1;
   g.restore();
@@ -1675,6 +2088,7 @@ function drawMapOverlay() {
     mapBtn(ZB.zin, 'plus', zoomIdx < ZOOMS.length - 1);
     mapBtn(ZB.zout, 'minus', zoomIdx > 0);
     mapBtn(ZB.home, 'home', true);
+    drawBossBar();
     drawInfoLine();
   }
 }
@@ -1693,11 +2107,13 @@ function drawHUD() {
 function drawCard(it, x, y, k) {
   var g = screen, isT = it.t >= 0, i = isT ? it.t : it.s;
   var locked = isT ? !unlockedT[i] : !unlockedS[i];
-  var sel = isT && selected === i, yy = y - (sel ? 1 : 0), tint = isT ? TOWER_TYPES[i].pc : SPELLS[i].color;
+  var sel = isT ? selected === i && spellSel < 0 && !dragSpell : spellSel === i, yy = y - (sel ? 1 : 0), tint = isT ? TOWER_TYPES[i].pc : SPELLS[i].color;
+  var nightOff = !isT && nightOn && SPELLS[i].id === 'lightning', afford = isT || (coins >= spellPrice(i) && !nightOff);
   fill(g, x, yy, CARD_W, CARD_H, locked ? 1 : 2);
   if (!locked) { g.globalAlpha = sel ? .3 : .16; fill(g, x, yy, CARD_W, CARD_H, tint); g.globalAlpha = 1; }
   var bc = sel ? 7 : locked ? 2 : 3;
-  if (!isT && !locked && spellCd[i] <= 0 && (realTime * 3 | 0) % 2) bc = tint;
+  if (!isT && !locked && afford) bc = tint;
+  if (!isT && (sel || spellGlow[i] > 0) && (realTime * 6 | 0) % 2) bc = 8;
   if (cardPulseIdx === k && cardPulseT > 0 && (realTime * 6 | 0) % 2) bc = 6;
   border({ x: x, y: yy, w: CARD_W, h: CARD_H }, bc);
   if (isT) {
@@ -1716,10 +2132,12 @@ function drawCard(it, x, y, k) {
     drawSprite(g, sp.icon, x + 4, yy + 1, 10);
     g.globalAlpha = 1;
     if (locked) { icon('lock', x + 13, yy + 2, 7); text('W' + sp.unlock, x + 9, yy + 12, 3); }
-    else if (spellCd[i] > 0) {
-      g.globalAlpha = .65; fill(g, x + 1, yy + 1, CARD_W - 2, (CARD_H - 2) * spellCd[i] / sp.cd, 1); g.globalAlpha = 1;
-      text(ceil(spellCd[i]), x + 9, yy + 12, 24);
-    } else text('CAST', x + 9, yy + 12, spellGlow[i] > 0 ? 8 : 14);
+    else {
+      var pr = spellPrice(i);
+      if (!afford) { g.globalAlpha = .45; fill(g, x + 1, yy + 1, CARD_W - 2, 10, 1); g.globalAlpha = 1; }
+      if (nightOff) text('OFF', x + 9, yy + 12, 3);
+      else text(pr ? pr : 'FREE', x + 9, yy + 12, !pr ? 16 : afford ? (spellGlow[i] > 0 ? 8 : 7) : 19);
+    }
   }
 }
 function drawCards() {
@@ -1745,13 +2163,17 @@ function panelBtn(x, y, w, bg, l1, l2, c2) {
 }
 function drawTowerPanel() {
   var g = screen, t = selTower, def = TOWER_TYPES[t.type], y = CARD_Y, maxed = t.level >= MAX_LEVEL, cost = upgradeCost(t), can = coins >= cost;
+  var rc = repairCost(t), hr = clamp(t.hp / t.maxHp, 0, 1), canFix = rc > 0 && coins >= rc;
   fill(g, 0, MAP_B, W, BAR_Y - MAP_B - 1, 2); fill(g, 0, MAP_B, W, 1, 6);
-  drawSprite(g, def.sprites[t.level], 5, y, 10);
-  text('LV' + (t.level + 1), 10, y + 12, maxed ? 6 : 7);
-  panelBtn(20, y, 26, maxed ? 1 : can ? 13 : 1, 'UP', maxed ? 'MAX' : cost, maxed ? 6 : can ? 8 : 19);
-  if (!maxed && can && (realTime * 2 | 0) % 2) { g.globalAlpha = .2; fill(g, 20, y, 26, CARD_H, 8); g.globalAlpha = 1; }
-  panelBtn(47, y, 26, 1, 'AIM', def.kind === 'aoe' ? 'AREA' : AIM[t.mode], 22);
-  panelBtn(74, y, 25, sellArmed > 0 ? 19 : 1, sellArmed > 0 ? 'SURE?' : 'SELL', '+' + sellValue(t), 6);
+  drawSprite(g, def.sprites[t.level], 3, y, 10);
+  fill(g, 2, y + 11, 12, 2, 1); fill(g, 2, y + 11, 12 * hr, 2, hr > .5 ? 13 : hr > .25 ? 6 : 19);
+  text('LV' + (t.level + 1), 8, y + 13, maxed ? 6 : 7);
+  panelBtn(16, y, 21, maxed ? 1 : can ? 13 : 1, 'UP', maxed ? 'MAX' : cost, maxed ? 6 : can ? 8 : 19);
+  if (!maxed && can && (realTime * 2 | 0) % 2) { g.globalAlpha = .2; fill(g, 16, y, 21, CARD_H, 8); g.globalAlpha = 1; }
+  panelBtn(37, y, 21, canFix ? 13 : 1, 'FIX', rc > 0 ? rc : 'FULL', rc > 0 ? (canFix ? 8 : 19) : 3);
+  if (rc > 0 && hr < .5 && (realTime * 4 | 0) % 2) { g.globalAlpha = .25; fill(g, 37, y, 21, CARD_H, 19); g.globalAlpha = 1; }
+  panelBtn(58, y, 21, 1, 'AIM', def.kind === 'aoe' ? 'AREA' : AIM[t.mode], 22);
+  panelBtn(79, y, 21, sellArmed > 0 ? 19 : 1, sellArmed > 0 ? 'SURE?' : 'SELL', '+' + sellValue(t), 6);
 }
 function drawBar() {
   var g = screen, y = BAR_Y, ready = !waveActive && nextWaveTimer <= 0;
@@ -1786,12 +2208,6 @@ function drawBanner() {
   fill(g, 50 - w / 2 + slide, y + 10, w, 1, b.c);
   text(b.t, 50 + slide, y + 3, b.c);
   g.globalAlpha = 1;
-}
-function drawCombo() {
-  if (combo < 4 || comboTimer <= 0 || gameState !== 'play') return;
-  screen.globalAlpha = min(1, comboTimer * 2);
-  textS('COMBO X' + combo, 50, MAP_B - 26, combo >= 15 ? 6 : 14, combo >= 10 ? 2 : 1);
-  screen.globalAlpha = 1;
 }
 function drawFlyers() {
   for (var i = 0; i < flyers.length; i++) {
@@ -1916,7 +2332,6 @@ function render() {
   drawHUD();
   if (selTower) drawTowerPanel(); else drawCards();
   drawBar();
-  drawCombo();
   drawFlyers();
   if (paused) drawPause();
   if (musicOpen) drawMusicPanel();
@@ -1962,7 +2377,7 @@ cv.addEventListener('pointerdown', function (e) {
     if (z === 'map') finishTween();
     gest = { id: e.pointerId, x0: p[0], y0: p[1], x: p[0], y: p[1], lt: nowMs(), mode: null, zone: z, scroll0: cardScroll, vx: 0, vy: 0,
       card: z === 'cards' ? floor((p[0] + cardScroll) / CARD_STEP) : -1 };
-  } else if (n === 2 && gest && gest.zone === 'map' && gest.mode !== 'build') {
+  } else if (n === 2 && gest && gest.zone === 'map' && gest.mode !== 'build' && gest.mode !== 'cast') {
     var ids = Object.keys(ptrs), a = ptrs[ids[0]], b = ptrs[ids[1]];
     pinch = { d0: max(6, hypot(a[0] - b[0], a[1] - b[1])), z0: zoom, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
     gest.mode = 'dead';
@@ -1989,9 +2404,11 @@ cv.addEventListener('pointermove', function (e) {
   if (!gest.mode && hypot(dx, dy) > 3) {
     if (gest.zone === 'map') gest.mode = 'pan';
     else if (gest.zone === 'cards') {
-      var it = CARD_ITEMS[gest.card];
-      if (it && it.t >= 0 && unlockedT[it.t] && dy < -2 && abs(dy) > abs(dx) * .8) {
-        gest.mode = 'build'; dragBuild = { type: it.t, x: p[0], y: p[1] }; selected = it.t; selTower = null;
+      var it = CARD_ITEMS[gest.card], up = dy < -2 && abs(dy) > abs(dx) * .8;
+      if (it && it.t >= 0 && unlockedT[it.t] && up) {
+        gest.mode = 'build'; dragBuild = { type: it.t, x: p[0], y: p[1] }; selected = it.t; selTower = null; spellSel = -1;
+      } else if (it && it.s >= 0 && unlockedS[it.s] && up) {
+        gest.mode = 'cast'; dragSpell = { s: it.s, x: p[0], y: p[1] }; spellSel = -1; selTower = null;
       } else gest.mode = 'scroll';
     } else gest.mode = 'none';
   }
@@ -2001,6 +2418,7 @@ cv.addEventListener('pointermove', function (e) {
     gest.vx = lerp(gest.vx, -mx2 / dtm, .5); gest.vy = lerp(gest.vy, -my2 / dtm, .5);
   } else if (gest.mode === 'scroll') cardScroll = clamp(gest.scroll0 - dx, -14, CARD_MAX + 14);
   else if (gest.mode === 'build') { dragBuild.x = p[0]; dragBuild.y = p[1]; }
+  else if (gest.mode === 'cast') { dragSpell.x = p[0]; dragSpell.y = p[1]; }
   gest.x = p[0]; gest.y = p[1]; gest.lt = t;
 }, { passive: false });
 function endPointer(e, cancelled) {
@@ -2016,6 +2434,11 @@ function endPointer(e, cancelled) {
   var g = gest;
   gest = null;
   if (g.mode === 'build') { var db = dragBuild; dragBuild = null; if (!cancelled && db) finishDragBuild(db); return; }
+  if (g.mode === 'cast') {
+    var ds = dragSpell; dragSpell = null;
+    if (!cancelled && ds && ds.y >= MAP_Y && ds.y < MAP_B) { var cw = screenToWorld(ds.x, ds.y); castSpellAt(ds.s, cw[0], cw[1]); }
+    return;
+  }
   if (g.mode === 'scroll') { snapCards(g.x - g.x0); return; }
   if (g.mode === 'pan') { if (nowMs() - g.lt < 90) { camVX = clamp(g.vx, -900, 900); camVY = clamp(g.vy, -900, 900); } return; }
   if (cancelled || g.mode) return;
@@ -2047,6 +2470,7 @@ function handleTap(x, y) {
   if (y >= MAP_B) { if (selTower) panelTap(x); else cardTap(x); return; }
   mapTap(x, y);
 }
+var tapTrack = { t: null, n: 0, time: 0 };
 function mapTap(x, y) {
   var i;
   if (inRectPad(ZB.zin, x, y, 2)) { setZoom(zoomIdx + 1); SFX.tap(); return; }
@@ -2057,9 +2481,17 @@ function mapTap(x, y) {
     if (hypot(s[0] - x, s[1] - y) < max(8, 8 * zoom)) { collectOrb(i); return; }
   }
   var w = screenToWorld(x, y), c = floor(w[0] / TILE), r = floor(w[1] / TILE);
+  if (spellSel >= 0) { castSpellAt(spellSel, w[0], w[1]); return; }
   if (!inMap(c, r)) { selTower = null; return; }
   var t = towerAt[cellAt(c, r)];
-  if (t) { selTower = selTower === t ? null : t; sellArmed = 0; SFX.tap(); return; }
+  if (t) {
+    /* triple tap a tower = instant upgrade */
+    var now = nowMs();
+    if (tapTrack.t === t && now - tapTrack.time < 450) tapTrack.n++; else tapTrack.n = 1;
+    tapTrack.t = t; tapTrack.time = now;
+    if (tapTrack.n >= 3) { tapTrack.n = 0; selTower = t; sellArmed = 0; upgradeTower(t); return; }
+    selTower = selTower === t ? null : t; sellArmed = 0; SFX.tap(); return;
+  }
   if (selTower) { selTower = null; return; }
   if (selected < 0) { if (canPlace(c, r)) pushBanner('PICK A TOWER CARD', 7); return; }
   tryBuild(selected, c, r);
@@ -2070,17 +2502,19 @@ function cardTap(x) {
   if (it.t >= 0) {
     var def = TOWER_TYPES[it.t];
     if (!unlockedT[it.t]) { pushBanner(def.n + ' AT WAVE ' + def.unlock, 19); SFX.deny(); return; }
-    selected = selected === it.t ? -1 : it.t;
+    if (spellSel >= 0) { spellSel = -1; selected = it.t; }
+    else selected = selected === it.t ? -1 : it.t;
     infoT = selected >= 0 ? 2.5 : 0;
     SFX.tap();
-  } else castSpell(it.s);
+  } else armSpell(it.s);
 }
 function panelTap(x) {
   var t = selTower;
   if (!t) return;
-  if (x < 20) { selTower = null; SFX.tap(); return; }
-  if (x < 47) { sellArmed = 0; upgradeTower(t); return; }
-  if (x < 74) { if (TOWER_TYPES[t.type].kind !== 'aoe') { t.mode = (t.mode + 1) % AIM.length; SFX.tap(); } return; }
+  if (x < 16) { selTower = null; SFX.tap(); return; }
+  if (x < 37) { sellArmed = 0; upgradeTower(t); return; }
+  if (x < 58) { sellArmed = 0; repairTower(t); return; }
+  if (x < 79) { if (TOWER_TYPES[t.type].kind !== 'aoe') { t.mode = (t.mode + 1) % AIM.length; SFX.tap(); } return; }
   if (sellArmed > 0) { sellArmed = 0; sellTower(t); }
   else { sellArmed = 2.5; SFX.tap(); }
 }
@@ -2144,7 +2578,7 @@ doc.addEventListener('visibilitychange', function () { if (doc.hidden && gameSta
 window.__grim = {
   state: function () {
     return { state: gameState, wave: wave, coins: coins, lives: lives, towers: towers.length, enemies: enemies.length,
-      zoom: zoom, road: path.length, trees: trees.length, err: window.__lastErr || null };
+      zoom: zoom, routes: routes.map(function (r) { return r.cells.length - 1; }).join(','), trees: trees.length, err: window.__lastErr || null };
   },
   coins: function (n) { coins += n | 0; },
   start: function () { if (gameState === 'title') startGame(); startWave(false); },
