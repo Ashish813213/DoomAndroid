@@ -4,6 +4,8 @@ $sdk = Join-Path (Split-Path -Parent $root) 'sdk'
 $bt = Join-Path $sdk 'build-tools\34.0.0'
 $androidJar = Join-Path $sdk 'platforms\android-34\android.jar'
 $work = Join-Path $root 'build'
+$localJdk = Join-Path $sdk 'jdk\bin'
+if (Test-Path (Join-Path $localJdk 'java.exe')) { $env:JAVA_HOME = Split-Path $localJdk; $env:PATH = "$localJdk;$env:PATH" }
 $java = (Get-Command java).Source
 $javac = Join-Path (Split-Path (Split-Path $java)) 'bin\javac.exe'
 $keytool = Join-Path (Split-Path (Split-Path $java)) 'bin\keytool.exe'

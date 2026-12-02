@@ -29,13 +29,7 @@ window.addEventListener('error', function (e) {
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
   document.addEventListener('dblclick', function (e) { e.preventDefault(); });
-
-  // Native haptic tick on every tap (Android bridge supplied by MainActivity).
-  document.addEventListener('pointerup', function () {
-    try {
-      if (window.Android && window.Android.vibrate) window.Android.vibrate(8);
-    } catch (e) {}
-  }, { passive: true });
+  // Haptics are triggered by the game itself (taps, builds, bosses), not here.
 })();
 </script>
 </body>

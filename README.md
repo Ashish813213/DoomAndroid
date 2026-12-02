@@ -16,6 +16,7 @@ Install [`DoomQR-Android/GRIMHOLD.apk`](DoomQR-Android/GRIMHOLD.apk) on an Andro
 - Tap **SPD x1/x2/x3** to speed up gameplay.
 - Tap **MUSIC** to open the looping music panel: pick your own audio file via the file picker, play/pause, mute/unmute, adjust volume, or clear the track. Your selection is saved across restarts.
 - Tap **SND ON/OFF** to mute all sound.
+- Collect the daily gem gift when you open the game. Consecutive days build a streak, with rewards up to 50 gems on day seven.
 
 Towers unlock at set waves: Fire/Cannon/Frost (wave 1), Arrow (5), Sniper (15), Inferno/Mortar/Lightning (30), Venom (40), Void (50), Railgun (60), Plasma (70), Meteor (80), Quake (90). Every 10 waves past 100 grants +10% tower damage. Town halls expand buildable wings at waves 3 (left) and 6 (right). Zones unlock at waves 3 and 6.
 
