@@ -484,9 +484,33 @@ var ENEMY_TYPES = [
     intro: 'SPLITS IN 3 WHEN KILLED' },
   /* curses a tower from 3 tiles so it cannot fire for a while */
   { n: 'HEXER',    hp: 24,  speed: 15, reward: 6,  armor: 1, air: false, shape: 1, size: 10, pal: [16, 15, 1, 18], hexer: true, atk: 1, ar: 30, acd: 4.5, rng: true,
-    intro: 'CURSES TOWERS: NO FIRE' }
+    intro: 'CURSES TOWERS: NO FIRE' },
+  /* slowly grows its health back */
+  { n: 'TROLL',    hp: 42,  speed: 12, reward: 6,  armor: 1, air: false, shape: 2, size: 12, pal: [14, 23, 1, 6], regen: true, atk: 4, ar: 13, acd: 1.6,
+    intro: 'REGROWS ITS HEALTH' },
+  /* fades out of this world now and then: nothing can hit it */
+  { n: 'GHOST',    hp: 20,  speed: 18, reward: 5,  armor: 0, air: false, shape: 1, size: 10, pal: [17, 22, 1, 8], phase: true,
+    intro: 'FADES OUT: CANNOT BE HIT' },
+  /* sprints in short bursts */
+  { n: 'CHARGER',  hp: 24,  speed: 15, reward: 5,  armor: 1, air: false, shape: 0, size: 10, pal: [19, 6, 1, 7], dash: true, atk: 3, ar: 13, acd: 1.5,
+    intro: 'SPRINTS IN SUDDEN BURSTS' },
+  /* gives nearby monsters a magic shield (+3 armor) */
+  { n: 'WARDEN',   hp: 36,  speed: 12, reward: 7,  armor: 2, air: false, shape: 2, size: 10, pal: [11, 22, 1, 8], warden: true,
+    intro: 'SHIELDS NEARBY MONSTERS' },
+  /* flying statue: turns to stone midair, stops and cannot be hurt */
+  { n: 'GARGOYLE', hp: 28,  speed: 15, reward: 6,  armor: 2, air: true,  shape: 1, size: 10, pal: [24, 23, 1, 19], stone: true,
+    intro: 'TURNS TO STONE MIDAIR' },
+  /* huge, slow, armored and frost cannot slow it */
+  { n: 'JUGGERNAUT', hp: 90, speed: 9, reward: 12, armor: 3, air: false, shape: 2, size: 13, pal: [18, 11, 1, 19], noslow: true, atk: 7, ar: 14, acd: 2.2,
+    intro: 'IMMUNE TO FROST SLOW' },
+  /* fast thief: if it reaches the keep it steals your coins */
+  { n: 'THIEF',    hp: 14,  speed: 27, reward: 6,  armor: 0, air: false, shape: 0, size: 10, pal: [6, 24, 1, 8], thief: true,
+    intro: 'STEALS COINS AT THE KEEP' }
 ];
 var BOMBER = 9, BALLOON = 10, SHADE = 11, SLINGER = 12, SHAMAN = 13, MOLE = 14, SPLITTER = 15, HEXER = 16;
+var TROLL = 17, GHOST = 18, CHARGER = 19, WARDEN = 20, GARGOYLE = 21, JUGGERNAUT = 22, THIEF = 23;
+/* flying monsters only show up after wave 10 */
+var AIR_WAVE = 11;
 /* night waves: the map goes dark, shades and dark monsters come out */
 /* day/night cycle starts after wave 15: 2 night waves, then 3 day waves.
    Every new night is darker and its dark monsters are stronger. */
@@ -604,7 +628,7 @@ function perkLvl(id) { return meta.perks[id] || 0; }
 function dmgMult() { return 1 + .08 * perkLvl('perkDmg'); }
 function hpMult() { return 1 + .15 * perkLvl('perkHp'); }
 function coinMult() { return 1 + .1 * perkLvl('perkCoins'); }
-function startCoins() { return 100 + 25 * perkLvl('perkStart'); }
+function startCoins() { return 250 + 25 * perkLvl('perkStart'); }
 function startLives() { return 15 + 2 * perkLvl('perkLives'); }
 function loadMeta() {
   var i;
@@ -910,12 +934,20 @@ function planWave(n) {
   if (n >= 22) ground.push(SHAMAN);
   if (n >= 24) ground.push(MOLE);
   if (n >= 26) ground.push(HEXER);
-  var air = n >= 4 ? (n >= 8 ? [4, 5] : [4]) : [];
+  /* the newest monsters only come after wave 25, one new kind per wave */
+  if (n >= 26) ground.push(TROLL, CHARGER);
+  if (n >= 27) ground.push(GHOST);
+  if (n >= 28) ground.push(THIEF);
+  if (n >= 30) ground.push(WARDEN);
+  if (n >= 31) ground.push(JUGGERNAUT);
+  /* no flying monsters until wave 11 */
+  var air = n >= AIR_WAVE ? (n >= AIR_WAVE + 2 ? [4, 5] : [4]) : [];
+  if (n >= 29) air.push(GARGOYLE);
   if (n >= 18) air.push(BALLOON);
-  var airChance = air.length ? min(.3, .08 + n * .01) : 0;
+  var airChance = air.length ? min(.3, .02 + n * .01) : 0;
   var count = min(80, 6 + floor(n * 1.8));
   if (n % 5 === 0) theme = 'BOSS';
-  else if (n >= 7 && n % 5 === 2) theme = 'AIR RAID';
+  else if (n >= 12 && n % 5 === 2) theme = 'AIR RAID';
   else if (n >= 8 && n % 5 === 3) theme = 'SWARM';
   else if (n >= 9 && n % 5 === 4) theme = 'ARMORED';
   else if (n >= 21 && n % 5 === 1) theme = 'BOMBERS';
@@ -924,7 +956,7 @@ function planWave(n) {
   for (i = 0; i < count; i++) {
     if (theme === 'AIR RAID') t = rand() < .7 ? pick(air) : pick(ground);
     else if (theme === 'SWARM') t = rand() < .7 ? 7 : pick(ground);
-    else if (theme === 'ARMORED') t = rand() < .55 ? (rand() < .5 ? 8 : 2) : pick(ground);
+    else if (theme === 'ARMORED') t = rand() < .55 ? (n >= 31 && rand() < .3 ? JUGGERNAUT : rand() < .5 ? 8 : 2) : pick(ground);
     else if (theme === 'BOMBERS') t = rand() < .45 ? BOMBER : pick(ground);
     else t = rand() < airChance ? pick(air) : pick(ground);
     def = ENEMY_TYPES[t];
@@ -953,7 +985,7 @@ function planWave(n) {
     list[i].route = open[ri];
   }
   if (theme === 'BOSS') {
-    var bt = n >= 10 && n % 10 === 0 ? 6 : 3;
+    var bt = n >= 20 && n % 10 === 0 ? 6 : 3; /* first sky boss at wave 20 */
     list.push({ type: bt, elite: false, wait: 2.2, route: pick(open) });
     if (n >= 20 && n % 10 === 0) list.push({ type: 3, elite: false, wait: 3, route: pick(open) });
     if (n >= 30) list.push({ type: bt === 6 ? 3 : 6, elite: false, wait: 3, route: pick(open) });
@@ -1032,7 +1064,16 @@ function makeEnemy(type, elite, route, dark) {
   return { def: def, type: type, hp: hp, maxHp: hp, armor: def.armor + (elite ? 1 : 0) + (dark ? 1 : 0), air: def.air, elite: elite, route: route, dark: !!dark || !!def.shadow,
     speed: def.speed * (elite ? .9 : 1) * (dark ? 1.1 : 1), d: 0, x: 0, y: 0, rem: 9999, slowT: 0, slowMul: 1, flash: 0,
     bob: rand() * 6.28, atkCd: .6 + rand() * .8, stun: 0, dead: false, size: def.size, enraged: false, minion: false,
-    charge: null, off: false, fuse: 0, healCd: 2 + rand(), burT: 1.5 + rand() * 2, under: false };
+    charge: null, off: false, fuse: 0, healCd: 2 + rand(), burT: 1.5 + rand() * 2, under: false,
+    ph: false, phT: 1.5 + rand() * 2, dash: 0, dashT: 1.5 + rand() * 2, shieldT: 0, wardCd: .5 };
+}
+/* warden: keeps a shield (+3 armor) on ground monsters around it */
+function wardenAura(e) {
+  var j, o;
+  for (j = 0; j < enemies.length; j++) {
+    o = enemies[j];
+    if (!o.dead && !o.air && hypot(o.x - e.x, o.y - e.y) <= 24) o.shieldT = .8;
+  }
 }
 /* shaman: every few seconds heals monsters around it */
 function shamanHeal(e) {
@@ -1115,9 +1156,31 @@ function updateEnemies(dt) {
       }
     }
     if (e.def.healer) { e.healCd -= dt; if (e.healCd <= 0) { e.healCd = 3; shamanHeal(e); } }
+    if (e.def.phase || e.def.stone) {
+      e.phT -= dt;
+      if (e.phT <= 0) {
+        e.ph = !e.ph;
+        e.phT = e.ph ? (e.def.stone ? 1.6 : 1.4) : 2.6 + rand() * 1.5;
+        if (e.def.stone) { if (e.ph) { burst(e.x, e.y - 5, [23, 11, 24], 6, 14); if (inView(e.x, e.y, 10)) floatText(e.x, e.y - 14, 'STONE', 23); } }
+        else burst(e.x, e.y, [17, 22, 8], 6, 16);
+      }
+    }
+    if (e.def.regen && e.hp < e.maxHp) {
+      e.hp = min(e.maxHp, e.hp + e.maxHp * .03 * dt);
+      if (rand() < dt * 3 && inView(e.x, e.y, 10) && particles.length < 450) particles.push({ x: e.x + (rand() - .5) * 8, y: e.y - 4, vx: 0, vy: -8, g: 0, life: .4, max: .4, color: 14, size: 1 });
+    }
+    if (e.def.warden) { e.wardCd -= dt; if (e.wardCd <= 0) { e.wardCd = .5; wardenAura(e); } }
+    if (e.shieldT > 0) e.shieldT -= dt;
+    if (e.def.dash) {
+      if (e.dash > 0) e.dash -= dt;
+      e.dashT -= dt;
+      if (e.dashT <= 0) { e.dash = .7; e.dashT = 3 + rand() * 1.5; }
+    }
     if (e.def.atk && !e.def.bomb && !e.under && canAttackTowers(e)) { e.atkCd -= dt; if (e.atkCd <= 0 && e.stun <= 0) enemyAttack(e); }
     if (e.stun > 0) { e.stun -= dt; continue; }
-    sp = e.speed * (e.slowT > 0 ? e.slowMul : 1) * (e.under ? 1.4 : 1);
+    if (e.ph && e.def.stone) continue; /* a stone gargoyle hangs still */
+    sp = e.speed * (e.slowT > 0 ? e.slowMul : 1) * (e.under ? 1.4 : 1) * (e.dash > 0 ? 2.6 : 1);
+    if (e.dash > 0 && rand() < dt * 20 && particles.length < 450) particles.push({ x: e.x, y: e.y + 3, vx: (rand() - .5) * 10, vy: -4, g: 0, life: .3, max: .3, color: 3, size: 1 });
     if (e.def.bomb && bomberStep(e, dt, sp)) continue;
     if (e.air) {
       var dx = e.tx - e.x, dy = e.ty - e.y, dd = hypot(dx, dy);
@@ -1255,11 +1318,12 @@ function updateEShots(dt) {
   if (eshots.length) eshots = eshots.filter(function (q) { return !q.done; });
 }
 function hit(e, amount, opts) {
-  if (e.dead || e.under) return;
-  var dmg = opts && opts.pierce ? amount : max(amount * .25, amount - e.armor);
+  if (e.dead || e.under || e.ph) return;
+  var arm = e.armor + (e.shieldT > 0 ? 3 : 0);
+  var dmg = opts && opts.pierce ? amount : max(amount * .25, amount - arm);
   e.hp -= dmg;
   e.flash = .06;
-  if (opts && opts.slow) { e.slowT = max(e.slowT, 1.4); e.slowMul = min(e.slowMul, opts.slow); }
+  if (opts && opts.slow && !e.def.noslow) { e.slowT = max(e.slowT, 1.4); e.slowMul = min(e.slowMul, opts.slow); }
   if (opts && opts.crit) burst(e.x, e.y - 2, [8, 7], 3, 18);
   SFX.hit();
   if (e.hp <= 0) kill(e);
@@ -1303,6 +1367,10 @@ function leak(e) {
   shake = max(shake, 6); redFlash = .6; livesPulse = .6;
   haptic(60); SFX.leak();
   floatText(basePos[0], basePos[1] - 14, '-' + cost, 19);
+  if (e.def.thief) {
+    var stolen = min(coins, 20 + wave * 2);
+    if (stolen > 0) { coins -= stolen; coinFlash = .6; floatText(basePos[0], basePos[1] - 22, 'STOLEN -' + stolen, 6); pushBanner('THIEF STOLE ' + stolen + ' COINS', 6); }
+  }
   burst(basePos[0], basePos[1], [19, 20, 6], 14, 30);
   if (wave >= DIG_WAVE && gameState === 'play') digRoute(e.def.boss ? 6 : 2);
   if (lives <= 0) gameOverNow();
@@ -1409,7 +1477,7 @@ function pickTarget(t, def, range) {
     d = hypot(e.x - t.x, e.y - t.y);
     if (d > range || d < mr) continue;
     if (e.def.shadow && d > range * .6) continue; /* shades can only be seen up close */
-    if (e.under) continue; /* burrowed moles cannot be targeted */
+    if (e.under || e.ph) continue; /* burrowed moles, faded ghosts and stone gargoyles cannot be targeted */
     v = mode === 0 ? -e.rem : mode === 1 ? e.rem : mode === 2 ? e.hp : mode === 3 ? -e.hp : -d;
     if (!best || v > bv) { best = e; bv = v; }
   }
@@ -2040,8 +2108,26 @@ function drawEnemies(airPass) {
       fill(g, bx - 1, by + 12, 2, 2, 1);
     } else {
       if (e.def.shadow) g.globalAlpha = .45 + .15 * sin(realTime * 5 + i);
+      if (e.def.phase) g.globalAlpha = e.ph ? .18 + .08 * sin(realTime * 12 + i) : .8;
       drawSprite(g, e.def.sprite, ex, ey, size);
       g.globalAlpha = 1;
+    }
+    if (e.ph && e.def.stone) {
+      g.globalAlpha = .75; fill(g, ex + 1, ey + 1, size - 2, size - 2, 23); g.globalAlpha = 1;
+      fill(g, ex + 3, ey + 3, 1, 3, 11); fill(g, ex + 6, ey + 5, 2, 1, 11);
+    }
+    if (e.shieldT > 0 && !e.def.warden) {
+      g.globalAlpha = .3 + .1 * sin(realTime * 9 + i); circle(g, e.x, ey + size / 2, size * .6, 22); g.globalAlpha = 1;
+    }
+    if (e.def.warden) {
+      fill(g, e.x + 3, ey + 2, 3, 4, 22); fill(g, e.x + 4, ey + 3, 1, 2, 8);
+      g.globalAlpha = .12; circle(g, e.x, e.y, 24, 22); g.globalAlpha = 1;
+    } else if (e.def.thief) {
+      fill(g, e.x + 3, ey + 4, 3, 3, 6); fill(g, e.x + 4, ey + 3, 1, 1, 24);
+    } else if (e.def.noslow) {
+      fill(g, ex + 1, ey - 1, 2, 2, 23); fill(g, ex + size - 3, ey - 1, 2, 2, 23);
+    } else if (e.def.regen && e.hp < e.maxHp && (realTime * 3 + i | 0) % 2) {
+      fill(g, e.x - 1, ey - 5, 3, 1, 14); fill(g, e.x, ey - 6, 1, 3, 14);
     }
     if (e.def.bomb) {
       fill(g, e.x - 2, ey - 3, 4, 4, 1); fill(g, e.x - 1, ey - 2, 1, 1, 23);

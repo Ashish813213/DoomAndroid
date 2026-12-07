@@ -4,7 +4,7 @@ GRIMHOLD is an offline, portrait pixel-art tower-defense game for Android. It ru
 
 ## Install
 
-Install [`DoomQR-Android/GRIMHOLD.apk`](DoomQR-Android/GRIMHOLD.apk) on an Android 5.0+ device. If prompted, allow installation from this source. The APK produced by the build script is debug-signed for sideloading and testing.
+Install [`DoomQR-Android/GRIMHOLD.apk`](DoomQR-Android/GRIMHOLD.apk) (also copied to [`GRIMHOLD.apk`](GRIMHOLD.apk)) on an Android 5.0+ device. If prompted, allow installation from this source. The APK produced by the build script is debug-signed for sideloading and testing and passes `apksigner verify`; the latest build is about 103 KB. As before, it was not play-tested.
 
 ## How to play
 
@@ -16,6 +16,8 @@ Install [`DoomQR-Android/GRIMHOLD.apk`](DoomQR-Android/GRIMHOLD.apk) on an Andro
 - Tap **SPD x1/x2/x3** to speed up gameplay.
 - Tap **MUSIC** to open the looping music panel: pick your own audio file via the file picker, play/pause, mute/unmute, adjust volume, or clear the track. Your selection is saved across restarts.
 - Tap **SND ON/OFF** to mute all sound.
+
+Each run starts with 250 credits and 15 lives; meta perks (see below) can add more.
 
 ## Towers
 
@@ -45,9 +47,23 @@ Spells have cooldowns and show recharge progress on their cards.
 
 - Random map generated fresh every run (winding road, grass, trees, base); drag to pan, pinch or +/- to zoom.
 - Air and ground enemies, including flyers, wasps, sky bosses, swarms, knights, and bosses every 5th wave.
-- Wave themes: **BOSS**, **AIR RAID**, **SWARM**, **ARMORED** (air raids at waves 7/12/17..., swarms at 8/13/18..., armored at 9/14/19...).
+- Flying monsters only after wave 10: the first flyers come at wave 11, and the Air Raid waves start at wave 12. The wave 10 boss is now a ground boss, so the first Sky Boss is at wave 20.
+- Wave themes: **BOSS**, **AIR RAID**, **SWARM**, **ARMORED**, **BOMBERS**.
 - Elite enemies from wave 10 onward with special modifiers.
 - Every 10 waves past wave 100 grants +10% tower damage (overcharge).
+
+### New monsters
+
+Waves 1–25 now only have the older monsters. The 7 new monsters all come after wave 25, spread out so you meet one new kind per wave rather than all at once:
+
+- Wave 26 — Troll and Charger (the wave also brings the Hexer, so it introduces three monsters at once).
+- Wave 27 — Ghost.
+- Wave 28 — Thief.
+- Wave 29 — Gargoyle (flying).
+- Wave 30 — Warden.
+- Wave 31 — Juggernaut (also shows up in Armored waves).
+
+New monster abilities: **Troll** slowly regrows its health (focus fire on it); **Charger** sprints at nearly 3× speed in short bursts; **Ghost** fades out now and then and cannot be hit while faded; **Thief** is very fast and, if it reaches the keep, takes 20 coins plus 2 per wave number on top of the life; **Gargoyle** turns to stone mid-air and stops but cannot be hurt; **Warden** shields nearby monsters with +3 armor; **Juggernaut** is big, slow and heavily armored and is immune to Frost slows. Troll, Charger and Juggernaut can damage towers, but only from wave 16, and they follow the same 3% per 3 seconds limit.
 
 ## Meta progression
 
