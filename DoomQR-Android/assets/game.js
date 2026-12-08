@@ -380,12 +380,16 @@ function paintRoad(rt, a, b) {
     if ((i - 3) % 5 === 0 && i < cs.length - 4) chevron(g, cs[i][0] * TILE + 5, cs[i][1] * TILE + 5, cs[i + 1][0] - cs[i][0], cs[i + 1][1] - cs[i][1]);
   }
 }
-/* a monster reached the keep: dig the next hidden road a few tiles further */
-function digRoute(n) {
+/* a monster reached the keep: dig the next hidden road one step further.
+   Steps are sized to the road so 5 hits open it (a boss hit counts as 3) -
+   before, 2 tiles per hit meant you ran out of lives long before a road opened. */
+var DIG_STEPS = 5;
+function digRoute(steps) {
   var rt = null, i, c, k;
   for (i = 0; i < routes.length; i++) if (!routes[i].open) { rt = routes[i]; break; }
   if (!rt) return;
-  var n0 = rt.built, last = rt.cells.length - 1, b = min(last, n0 + n);
+  var n0 = rt.built, last = rt.cells.length - 1;
+  var b = min(last, n0 + steps * max(3, ceil(last / DIG_STEPS)));
   if (n0 === 0) { pushBanner('NEW ROAD BEING DUG!', 19); pushBanner('LEAKS DIG IT DEEPER', 3); }
   rt.built = b;
   for (i = n0 + 1; i <= b; i++) {
@@ -524,7 +528,7 @@ var TOWER_TYPES = [
     tag: 'LONG RANGE', d: 'LONG RANGE AND BIG BLASTS. CANNOT HIT FOES TOO CLOSE.' },
   { id: 'frost', n: 'FROST', cost: 35, range: 24, cd: 1.0, dmg: 1, kind: 'aoe', slow: .5, air: true, hp: 55, unlock: 1, pc: 22,
     tag: 'SLOWS ALL', d: 'ICY PULSE SLOWS AIR AND GROUND ENEMIES.' },
-  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 3, kind: 'proj', splash: 0, air: true, ps: 240, hp: 45, unlock: 1, pc: 14,
+  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 3.6, kind: 'proj', splash: 0, air: true, ps: 240, hp: 54, unlock: 1, pc: 14,
     tag: 'AIR+GROUND', d: 'FAST ARROWS HIT AIR AND GROUND.' },
   { id: 'tesla', n: 'TESLA', cost: 90, range: 30, cd: 1.1, dmg: 7, kind: 'chain', chains: 3, air: true, hp: 50, unlock: 6, pc: 22,
     tag: 'CHAIN LIGHTNING', d: 'ELECTRIC ARCS CHAIN THROUGH GROUPS, AIR TOO.' },
@@ -554,11 +558,11 @@ function towerSprite(id, lv) {
   return artSprite(TOWER_ART[id].concat(['.ssSSss.', 'ssssssss']), leg);
 }
 var SPELLS = [
-  { id: 'heal', n: 'HEAL', color: 14, cost: 180, rad: 100, unlock: 4, d: 'FIXES EVERY TOWER IN 10 TILES. +3 LIVES IF THE KEEP IS INSIDE.',
+  { id: 'heal', n: 'HEAL', color: 14, cost: 180, rad: 100, unlock: 4, d: 'FIXES EVERY TOWER IN 10 TILES, THEN KEEPS HEALING THEM FOR 12 SECONDS. +3 LIVES IF THE KEEP IS INSIDE.',
     art: ['..hggg..', '..hggg..', 'hhhggggg', 'hggggggg', 'gggggggg', 'gggggggg', '..gggg..', '..gggg..'], legend: { g: 13, h: 14 } },
-  { id: 'rage', n: 'RAGE', color: 20, cost: 150, rad: 60, unlock: 3, d: 'TOWERS IN 6 TILES FIRE TWICE AS FAST FOR 10 SECONDS.',
+  { id: 'rage', n: 'RAGE', color: 20, cost: 150, rad: 60, unlock: 3, d: 'TOWERS IN 6 TILES FIRE TWICE AS FAST FOR 12 SECONDS.',
     art: ['....r...', '...rr...', '..rrr.r.', '.rrorrr.', '.rooorr.', 'rroyyorr', 'royyyyor', '.rooyor.'], legend: { r: 19, o: 5, y: 7 } },
-  { id: 'lightning', n: 'LIGHTNING', color: 22, cost: 250, rad: 60, unlock: 6, d: 'BOLTS BLAST AND STUN EVERY ENEMY IN 6 TILES.',
+  { id: 'lightning', n: 'LIGHTNING', color: 22, cost: 250, rad: 60, unlock: 6, d: '5 BOLTS STRIKE THE GROUND IN 6 TILES, BLASTING AND STUNNING ENEMIES WHERE THEY LAND.',
     art: ['....yyy.', '...yYy..', '..yYy...', '.yyyyyy.', '...yYy..', '..yYy...', '.yyy....', '.yy.....'], legend: { y: 7, Y: 8 } }
 ];
 var HALL_ART = ['...rr...', '..rRrr..', '.rRrrrr.', 'rrrrrrrr', '.wwwwww.', '.wdwwyw.', '.wdwwww.', '.wdwwww.'];
@@ -1356,8 +1360,18 @@ function kill(e) {
     shake = max(shake, 9); slowMo = .5; whiteFlash = max(whiteFlash, .3); haptic(45);
     coinRain(8, worldToScreen(e.x, e.y)[0], clamp(worldToScreen(e.x, e.y)[1], MAP_Y + 10, MAP_B - 10));
     orbs.push({ x: e.x, y: e.y, life: 20, bob: 0 });
+    gainLives(5, 'BOSS SLAIN +5 LIVES');
   }
   checkAch();
+}
+/* lives can be won back: +5 for a boss kill, +2 for a wave with no leaks.
+   These can go above the starting maximum. */
+function gainLives(n, msg) {
+  if (gameState !== 'play') return;
+  lives += n; maxLives = max(maxLives, lives); livesPulse = .9;
+  floatText(basePos[0], basePos[1] - 20, '+' + n + ' LIVES', 14);
+  ring(basePos[0], basePos[1], 16, 14); burst(basePos[0], basePos[1], [13, 14, 8], 10, 26);
+  pushBanner(msg, 14);
 }
 function leak(e) {
   if (e.dead) return;
@@ -1372,7 +1386,7 @@ function leak(e) {
     if (stolen > 0) { coins -= stolen; coinFlash = .6; floatText(basePos[0], basePos[1] - 22, 'STOLEN -' + stolen, 6); pushBanner('THIEF STOLE ' + stolen + ' COINS', 6); }
   }
   burst(basePos[0], basePos[1], [19, 20, 6], 14, 30);
-  if (wave >= DIG_WAVE && gameState === 'play') digRoute(e.def.boss ? 6 : 2);
+  if (wave >= DIG_WAVE && gameState === 'play' && lives > 0) digRoute(e.def.boss ? 3 : 1);
   if (lives <= 0) gameOverNow();
 }
 function waveCleared() {
@@ -1383,6 +1397,7 @@ function waveCleared() {
   pushBanner('WAVE ' + wave + ' CLEAR +' + total, 15);
   coinRain(min(8, 2 + floor(total / 6)), 50, MAP_Y + 40);
   for (i = 0; i < halls.length; i++) floatText(halls[i].x + 10, halls[i].y - 4, '+3', 6);
+  if (!waveLeaks) gainLives(2, 'PERFECT WAVE +2 LIVES');
   /* damage is NOT repaired between waves: FIX towers or cast HEAL */
   for (i = 0; i < towers.length; i++) if (towers[i].hp < towers[i].maxHp * .6) hurt++;
   if (hurt) pushBanner(hurt + (hurt > 1 ? ' TOWERS NEED FIX' : ' TOWER NEEDS FIX'), 19);
@@ -1614,30 +1629,32 @@ function castSpellAt(i, wx, wy) {
   if (s.id === 'lightning') {
     for (k = 0; k < enemies.length; k++) { e = enemies[k]; if (!e.dead && hypot(e.x - wx, e.y - wy) <= s.rad) list.push(e); }
     if (!list.length) { floatText(wx, wy, 'NO ENEMIES HERE', 3); SFX.deny(); return false; }
-    for (k = 0; k < list.length; k++) {
-      e = list[k];
-      if (e.dead) continue;
-      zap(e.x + (rand() - .5) * 16, e.y - 70, e.x, e.y, 22, .35);
-      burst(e.x, e.y, [22, 8, 21], 6, 26);
-      e.stun = max(e.stun, e.def.boss ? .4 : 1.2);
-      hit(e, max(40 + wave * 6, e.maxHp * (e.def.boss ? .22 : .65)), { pierce: true });
-    }
-    whiteFlash = .35; shake = max(shake, 7); SFX.lightning(); haptic(80);
+    /* 5 bolts hit the ground one after another inside the circle */
+    for (k = 0; k < BOLT_COUNT; k++) bolts.push({ t: k * .24, x: wx, y: wy, r: s.rad });
+    zones.push({ x: wx, y: wy, r: s.rad, c: 22, life: BOLT_COUNT * .24 + .3, max: BOLT_COUNT * .24 + .3 });
   } else if (s.id === 'heal') {
-    for (k = 0; k < towers.length; k++) { t = towers[k]; if (t.hp < t.maxHp && hypot(t.x - wx, t.y - wy) <= s.rad) list.push(t); }
+    var inRad = 0;
+    for (k = 0; k < towers.length; k++) {
+      t = towers[k];
+      if (hypot(t.x - wx, t.y - wy) > s.rad) continue;
+      inRad++;
+      if (t.hp < t.maxHp) list.push(t);
+    }
     keepIn = hypot(basePos[0] - wx, basePos[1] - wy) <= s.rad && lives < maxLives;
-    if (!list.length && !keepIn) { floatText(wx, wy, 'NOTHING TO HEAL', 3); SFX.deny(); return false; }
+    if (!inRad && !keepIn) { floatText(wx, wy, 'NO TOWERS HERE', 3); SFX.deny(); return false; }
     for (k = 0; k < list.length; k++) {
       t = list[k]; t.hp = t.maxHp; t.warned = false;
       ring(t.x, t.y, 9, 14); burst(t.x, t.y, [13, 14, 8], 6, 18); floatText(t.x, t.y - 10, 'FULL', 14);
     }
     if (keepIn) { lives = min(maxLives, lives + 3); livesPulse = .8; floatText(basePos[0], basePos[1] - 18, '+3 LIVES', 14); }
+    /* the healing circle stays for 12 seconds and keeps mending towers inside */
+    zones.push({ x: wx, y: wy, r: s.rad, c: 14, life: SPELL_TIME, max: SPELL_TIME, heal: true });
     greenFlash = .35; SFX.heal(); haptic(30);
   } else {
     for (k = 0; k < towers.length; k++) { t = towers[k]; if (hypot(t.x - wx, t.y - wy) <= s.rad) list.push(t); }
     if (!list.length) { floatText(wx, wy, 'NO TOWERS HERE', 3); SFX.deny(); return false; }
-    for (k = 0; k < list.length; k++) { t = list[k]; t.rage = 10; t.cd = min(t.cd, .1); ring(t.x, t.y, 10, 19); }
-    zones.push({ x: wx, y: wy, r: s.rad, c: 19, life: 10, max: 10 });
+    for (k = 0; k < list.length; k++) { t = list[k]; t.rage = SPELL_TIME; t.cd = min(t.cd, .1); ring(t.x, t.y, 10, 19); }
+    zones.push({ x: wx, y: wy, r: s.rad, c: 19, life: SPELL_TIME, max: SPELL_TIME });
     shake = max(shake, 4); SFX.rage(); haptic(40);
   }
   rings.push({ x: wx, y: wy, r: 4, maxR: s.rad, life: .5, max: .5, color: s.color });
@@ -1647,6 +1664,42 @@ function castSpellAt(i, wx, wy) {
   pushBanner(s.n + '!', s.color);
   return true;
 }
+/* lightning: each bolt picks an enemy inside the circle (or open ground)
+   and blasts everything within 1.6 tiles of where it lands */
+var BOLT_COUNT = 5, BOLT_R = 16, SPELL_TIME = 12, bolts = [];
+function updateBolts(dt) {
+  var i;
+  for (i = 0; i < bolts.length; i++) { bolts[i].t -= dt; if (bolts[i].t <= 0) { bolts[i].done = true; strikeBolt(bolts[i]); } }
+  if (bolts.length) bolts = bolts.filter(function (b) { return !b.done; });
+}
+function strikeBolt(b) {
+  var cand = [], k, e, x, y, a, rr;
+  for (k = 0; k < enemies.length; k++) { e = enemies[k]; if (!e.dead && !e.under && !e.ph && hypot(e.x - b.x, e.y - b.y) <= b.r) cand.push(e); }
+  if (cand.length) { e = pick(cand); x = e.x + (rand() - .5) * 4; y = e.y + (rand() - .5) * 4; }
+  else { a = rand() * 6.283; rr = M.sqrt(rand()) * b.r * .8; x = b.x + cos(a) * rr; y = b.y + sin(a) * rr; }
+  zap(x + (rand() - .5) * 16, y - 70, x, y, 22, .35);
+  burst(x, y, [22, 8, 21, 7], 12, 34);
+  ring(x, y, BOLT_R, 22); ring(x, y, 6, 8);
+  scorch(x, y);
+  for (k = 0; k < enemies.length; k++) {
+    e = enemies[k];
+    if (e.dead || hypot(e.x - x, e.y - y) > BOLT_R) continue;
+    e.stun = max(e.stun, e.def.boss ? .3 : 1);
+    hit(e, max(25 + wave * 4, e.maxHp * (e.def.boss ? .1 : .4)), { pierce: true });
+  }
+  whiteFlash = max(whiteFlash, .22); shake = max(shake, 5); SFX.lightning(); haptic(60);
+}
+/* a lasting HEAL circle mends 8% of max HP per second for towers inside */
+function healZone(z, dt) {
+  var k, t;
+  for (k = 0; k < towers.length; k++) {
+    t = towers[k];
+    if (t.hp >= t.maxHp || hypot(t.x - z.x, t.y - z.y) > z.r) continue;
+    t.hp = min(t.maxHp, t.hp + t.maxHp * .08 * dt);
+    if (t.hp > t.maxHp * .35) t.warned = false;
+    if (rand() < dt * 4 && particles.length < 450) particles.push({ x: t.x + (rand() - .5) * 8, y: t.y - 2, vx: 0, vy: -10, g: 0, life: .4, max: .4, color: 14, size: 1 });
+  }
+}
 function cardVisible(k) { var x = k * CARD_STEP - cardScroll; return x >= -2 && x <= W - CARD_STEP + 2; }
 function spellReady(i) {
   spellGlow[i] = 1.2;
@@ -1654,17 +1707,28 @@ function spellReady(i) {
   SFX.ready();
 }
 function updateOrbs(dt) {
-  for (var i = 0; i < orbs.length; i++) { orbs[i].life -= dt; orbs[i].bob += dt * 5; }
+  for (var i = 0; i < orbs.length; i++) {
+    orbs[i].life -= dt; orbs[i].bob += dt * 5;
+    /* an orb you didn't tap is not lost: it stores itself if there is room */
+    if (orbs[i].life <= 0 && freeSpells < MAX_FREE) { collectOrb(i); i--; }
+  }
   orbs = orbs.filter(function (o) { return o.life > 0; });
 }
+/* free spells from boss orbs are stored, up to 3 */
+var MAX_FREE = 3;
 function collectOrb(i) {
   var o = orbs[i], k;
+  if (freeSpells >= MAX_FREE) {
+    floatText(o.x, o.y - 10, 'FULL ' + MAX_FREE + '/' + MAX_FREE, 3); SFX.deny();
+    pushBanner('USE A FREE SPELL FIRST', 3);
+    return;
+  }
   orbs.splice(i, 1);
-  freeSpells = min(3, freeSpells + 1);
+  freeSpells = min(MAX_FREE, freeSpells + 1);
   for (k = 0; k < 3; k++) if (unlockedS[k]) spellGlow[k] = 1.2;
   if (!cardVisible(SPELL_CARD0)) arrowPulse = 3;
   floatText(o.x, o.y - 10, 'FREE SPELL', 16);
-  pushBanner('FREE SPELL! (' + freeSpells + ')', 16);
+  pushBanner('FREE SPELL STORED ' + freeSpells + '/' + MAX_FREE, 16);
   ring(o.x, o.y, 16, 16); burst(o.x, o.y, [16, 15, 8], 18, 40);
   SFX.orb(); haptic(25);
 }
@@ -1734,7 +1798,7 @@ function updateEffects(dt) {
   beams = beams.filter(function (q) { return q.life > 0; });
   for (i = 0; i < flashes.length; i++) flashes[i].life -= dt;
   flashes = flashes.filter(function (q) { return q.life > 0; });
-  for (i = 0; i < zones.length; i++) zones[i].life -= dt;
+  for (i = 0; i < zones.length; i++) { zones[i].life -= dt; if (zones[i].heal) healZone(zones[i], dt); }
   if (zones.length) zones = zones.filter(function (q) { return q.life > 0; });
 }
 function update(dt) {
@@ -1761,6 +1825,7 @@ function update(dt) {
   updateEnemies(dt);
   updateProjectiles(dt);
   updateEShots(dt);
+  updateBolts(dt);
   updateOrbs(dt);
   updateEffects(dt);
   if (waveActive && !queue.length && !enemies.length && gameState === 'play') waveCleared();
@@ -1820,8 +1885,8 @@ function startGame() {
 /* play again: reset everything in place and roll a brand new map
    (no page reload, which is unreliable inside the Android WebView) */
 function restart() {
-  towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = [];
-  particles = []; rings = []; texts = []; beams = []; flashes = []; flyers = [];
+  towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = []; bolts = [];
+particles = []; rings = []; texts = []; beams = []; flashes = []; flyers = [];
   unlockedT = [false, false, false, false, false, false]; unlockedS = [false, false, false];
   spellGlow = [0, 0, 0]; spellAff = [false, false, false]; spellChime = [0, 0, 0]; spellSel = -1; dragSpell = null; freeSpells = 0;
   waveActive = false; nextWaveTimer = 0; spawnTimer = 0; queue = []; waveTotal = 0; waveDone = 0; waveLeaks = 0;
@@ -2427,6 +2492,8 @@ function drawCard(it, x, y, k) {
       if (!afford) { g.globalAlpha = .45; fill(g, x + 1, yy + 1, CARD_W - 2, 10, 1); g.globalAlpha = 1; }
       if (nightOff) text('OFF', x + 9, yy + 12, 3);
       else text(pr ? pr : 'FREE', x + 9, yy + 12, !pr ? 16 : afford ? (spellGlow[i] > 0 ? 8 : 7) : 19);
+      /* badge: how many free spells are stored */
+      if (freeSpells > 0 && !nightOff) { disc(g, x + CARD_W - 4, yy + 3, 3, 16); text(freeSpells, x + CARD_W - 4, yy + 1, 8); }
     }
   }
 }
