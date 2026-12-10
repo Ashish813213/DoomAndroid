@@ -178,7 +178,7 @@ function walkLeg(out, a, b, style) {
   else { stepY(y + round((ty - y) * (.3 + rand() * .4))); stepX(tx); stepY(ty); }
 }
 function legStyle() { return rand() < .55 ? 2 + floor(rand() * 2) : floor(rand() * 2); }
-/* The keep sits near the middle of the map and 2 or 3 roads attack it from
+/* The keep sits near the middle of the map and 3 or 4 roads attack it from
    different edges. Each road winds through its own wedge of the map
    (a = depth from its edge, b = sideways) and runs the last 3 tiles straight in. */
 function sideCell(s, a, b) { return s === 'T' ? [b, a] : s === 'B' ? [b, ROWS - 1 - a] : s === 'L' ? [a, b] : [COLS - 1 - a, b]; }
@@ -186,6 +186,7 @@ function sideDepth(s, c, r) { return s === 'T' ? r : s === 'B' ? ROWS - 1 - r : 
 function sideLat(s, c, r) { return s === 'T' || s === 'B' ? c : r; }
 function chooseSides(n, kc) {
   var lr = kc < COLS / 2 ? 'R' : 'L', x = rand();
+  if (n === 4) return ['T', 'B', 'L', 'R'];
   if (n === 3) return ['T', 'B', lr];
   return x < .6 ? ['T', 'B'] : x < .8 ? ['T', lr] : ['B', lr];
 }
@@ -270,9 +271,12 @@ function fallbackRoutes() {
 }
 function buildMap() {
   var att, k, t, i, kc = 12, kr = 21, sides, deep, taken, cells, cand, ak, ok = false, dx, dy, d;
-  for (att = 0; att < 40 && !ok; att++) {
+  /* 3 or 4 roads per map (1 open + the rest dug later); if a 4-road map
+     will not fit, fall back to 3, then 2 */
+  var want = rand() < .5 ? 3 : 4;
+  for (att = 0; att < 60 && !ok; att++) {
     kc = 9 + floor(rand() * 6); kr = 17 + floor(rand() * 8);
-    sides = chooseSides(rand() < .5 ? 2 : 3, kc);
+    sides = chooseSides(att < 30 ? want : att < 50 ? 3 : 2, kc);
     deep = wedgeMasks(sides, kc, kr);
     taken = {}; routes = []; ok = true;
     for (k = 0; k < sides.length && ok; k++) {
@@ -385,8 +389,10 @@ function paintRoad(rt, a, b) {
    before, 2 tiles per hit meant you ran out of lives long before a road opened. */
 var DIG_STEPS = 5;
 function digRoute(steps) {
-  var rt = null, i, c, k;
-  for (i = 0; i < routes.length; i++) if (!routes[i].open) { rt = routes[i]; break; }
+  var rt = null, i, c, k, fresh = [];
+  /* keep digging the road already started; otherwise pick a random hidden one */
+  for (i = 0; i < routes.length; i++) if (!routes[i].open) { if (routes[i].built > 0) { rt = routes[i]; break; } fresh.push(routes[i]); }
+  if (!rt && fresh.length) rt = pick(fresh);
   if (!rt) return;
   var n0 = rt.built, last = rt.cells.length - 1;
   var b = min(last, n0 + steps * max(3, ceil(last / DIG_STEPS)));
@@ -404,6 +410,7 @@ function digRoute(steps) {
   if (b >= last) {
     rt.open = true;
     pushBanner('NEW ROAD OPEN!', 19);
+    captain('road', 19);
     SFX.bossWarn(); haptic(60); shake = max(shake, 5);
   } else SFX.smash();
 }
@@ -462,18 +469,18 @@ function paintLocks() {
 /* atk = damage to towers, ar = attack reach, acd = attack cooldown, asp = splash,
    rng = shoots from range, bomb = charges a tower and explodes */
 var ENEMY_TYPES = [
-  { n: 'IMP',      hp: 11,  speed: 19, reward: 2,  armor: 0, air: false, shape: 0, size: 10, pal: [13, 14, 1, 8], atk: 2, ar: 13, acd: 1.5 },
+  { n: 'IMP',      hp: 11,  speed: 19, reward: 2,  armor: 0, air: false, shape: 0, size: 10, pal: [13, 14, 1, 8], atk: 2, ar: 15, acd: 1.5 },
   { n: 'RUNNER',   hp: 8,   speed: 31, reward: 2,  armor: 0, air: false, shape: 1, size: 10, pal: [15, 16, 20, 1] },
-  { n: 'BRUTE',    hp: 30,  speed: 13, reward: 4,  armor: 2, air: false, shape: 2, size: 10, pal: [23, 18, 6, 1], atk: 5, ar: 13, acd: 1.6 },
+  { n: 'BRUTE',    hp: 30,  speed: 13, reward: 4,  armor: 2, air: false, shape: 2, size: 10, pal: [23, 18, 6, 1], atk: 5, ar: 15, acd: 1.6 },
   { n: 'BOSS',     hp: 300, speed: 9,  reward: 25, armor: 2, air: false, shape: 3, size: 20, pal: [19, 20, 6, 1], boss: true, atk: 26, ar: 21, acd: 1.9, asp: 14 },
   { n: 'FLYER',    hp: 10,  speed: 21, reward: 3,  armor: 0, air: true,  shape: 1, size: 10, pal: [22, 18, 21, 17] },
   { n: 'WASP',     hp: 18,  speed: 17, reward: 4,  armor: 1, air: true,  shape: 1, size: 10, pal: [3, 2, 16, 4], atk: 3, ar: 18, acd: 1.8, rng: true },
   { n: 'SKY BOSS', hp: 240, speed: 11, reward: 25, armor: 1, air: true,  shape: 3, size: 20, pal: [21, 22, 18, 17], boss: true, atk: 18, ar: 26, acd: 2.1, asp: 12, rng: true },
-  { n: 'SWARM',    hp: 5,   speed: 34, reward: 1,  armor: 0, air: false, shape: 0, size: 8,  pal: [14, 15, 8, 24], atk: 1, ar: 12, acd: 1.2 },
-  { n: 'KNIGHT',   hp: 45,  speed: 11, reward: 6,  armor: 4, air: false, shape: 2, size: 10, pal: [11, 17, 10, 24], atk: 9, ar: 14, acd: 2.0 },
+  { n: 'SWARM',    hp: 5,   speed: 34, reward: 1,  armor: 0, air: false, shape: 0, size: 8,  pal: [14, 15, 8, 24], atk: 1, ar: 15, acd: 1.2 },
+  { n: 'KNIGHT',   hp: 45,  speed: 11, reward: 6,  armor: 4, air: false, shape: 2, size: 10, pal: [11, 17, 10, 24], atk: 9, ar: 15, acd: 2.0 },
   { n: 'BOMBER',   hp: 22,  speed: 22, reward: 5,  armor: 1, air: false, shape: 0, size: 10, pal: [3, 5, 1, 6], bomb: true, atk: 34, ar: 24, asp: 16 },
   { n: 'BALLOON',  hp: 70,  speed: 8,  reward: 8,  armor: 1, air: true,  shape: 1, size: 12, pal: [19, 20, 3, 1], balloon: true, atk: 24, ar: 22, acd: 2.6, asp: 14, rng: true },
-  { n: 'SHADE',    hp: 22,  speed: 24, reward: 4,  armor: 1, air: false, shape: 1, size: 10, pal: [1, 15, 16, 2], shadow: true, atk: 3, ar: 13, acd: 1.4 },
+  { n: 'SHADE',    hp: 22,  speed: 24, reward: 4,  armor: 1, air: false, shape: 1, size: 10, pal: [1, 15, 16, 2], shadow: true, atk: 3, ar: 15, acd: 1.4 },
   /* stops and hurls rocks at towers up to 4 tiles away */
   { n: 'SLINGER',  hp: 16,  speed: 16, reward: 4,  armor: 0, air: false, shape: 0, size: 10, pal: [3, 24, 1, 6], atk: 4, ar: 40, acd: 2.0, rng: true,
     intro: 'HITS TOWERS FROM 4 TILES' },
@@ -481,22 +488,22 @@ var ENEMY_TYPES = [
   { n: 'SHAMAN',   hp: 26,  speed: 14, reward: 6,  armor: 1, air: false, shape: 2, size: 10, pal: [13, 14, 1, 7], healer: true,
     intro: 'HEALS NEARBY MONSTERS' },
   /* digs underground where towers cannot hit it, then pops back up */
-  { n: 'MOLE',     hp: 30,  speed: 15, reward: 5,  armor: 2, air: false, shape: 2, size: 10, pal: [3, 2, 24, 1], burrow: true, atk: 4, ar: 13, acd: 1.6,
+  { n: 'MOLE',     hp: 30,  speed: 15, reward: 5,  armor: 2, air: false, shape: 2, size: 10, pal: [3, 2, 24, 1], burrow: true, atk: 4, ar: 15, acd: 1.6,
     intro: 'DIGS UNDER YOUR TOWERS' },
   /* breaks into 3 fast swarmers when it dies */
-  { n: 'SPLITTER', hp: 34,  speed: 13, reward: 5,  armor: 1, air: false, shape: 2, size: 10, pal: [14, 13, 1, 8], split: true, atk: 3, ar: 13, acd: 1.5,
+  { n: 'SPLITTER', hp: 34,  speed: 13, reward: 5,  armor: 1, air: false, shape: 2, size: 10, pal: [14, 13, 1, 8], split: true, atk: 3, ar: 15, acd: 1.5,
     intro: 'SPLITS IN 3 WHEN KILLED' },
   /* curses a tower from 3 tiles so it cannot fire for a while */
   { n: 'HEXER',    hp: 24,  speed: 15, reward: 6,  armor: 1, air: false, shape: 1, size: 10, pal: [16, 15, 1, 18], hexer: true, atk: 1, ar: 30, acd: 4.5, rng: true,
     intro: 'CURSES TOWERS: NO FIRE' },
   /* slowly grows its health back */
-  { n: 'TROLL',    hp: 42,  speed: 12, reward: 6,  armor: 1, air: false, shape: 2, size: 12, pal: [14, 23, 1, 6], regen: true, atk: 4, ar: 13, acd: 1.6,
+  { n: 'TROLL',    hp: 42,  speed: 12, reward: 6,  armor: 1, air: false, shape: 2, size: 12, pal: [14, 23, 1, 6], regen: true, atk: 4, ar: 15, acd: 1.6,
     intro: 'REGROWS ITS HEALTH' },
   /* fades out of this world now and then: nothing can hit it */
   { n: 'GHOST',    hp: 20,  speed: 18, reward: 5,  armor: 0, air: false, shape: 1, size: 10, pal: [17, 22, 1, 8], phase: true,
     intro: 'FADES OUT: CANNOT BE HIT' },
   /* sprints in short bursts */
-  { n: 'CHARGER',  hp: 24,  speed: 15, reward: 5,  armor: 1, air: false, shape: 0, size: 10, pal: [19, 6, 1, 7], dash: true, atk: 3, ar: 13, acd: 1.5,
+  { n: 'CHARGER',  hp: 24,  speed: 15, reward: 5,  armor: 1, air: false, shape: 0, size: 10, pal: [19, 6, 1, 7], dash: true, atk: 3, ar: 15, acd: 1.5,
     intro: 'SPRINTS IN SUDDEN BURSTS' },
   /* gives nearby monsters a magic shield (+3 armor) */
   { n: 'WARDEN',   hp: 36,  speed: 12, reward: 7,  armor: 2, air: false, shape: 2, size: 10, pal: [11, 22, 1, 8], warden: true,
@@ -505,14 +512,30 @@ var ENEMY_TYPES = [
   { n: 'GARGOYLE', hp: 28,  speed: 15, reward: 6,  armor: 2, air: true,  shape: 1, size: 10, pal: [24, 23, 1, 19], stone: true,
     intro: 'TURNS TO STONE MIDAIR' },
   /* huge, slow, armored and frost cannot slow it */
-  { n: 'JUGGERNAUT', hp: 90, speed: 9, reward: 12, armor: 3, air: false, shape: 2, size: 13, pal: [18, 11, 1, 19], noslow: true, atk: 7, ar: 14, acd: 2.2,
+  { n: 'JUGGERNAUT', hp: 90, speed: 9, reward: 12, armor: 3, air: false, shape: 2, size: 13, pal: [18, 11, 1, 19], noslow: true, atk: 7, ar: 15, acd: 2.2,
     intro: 'IMMUNE TO FROST SLOW' },
   /* fast thief: if it reaches the keep it steals your coins */
   { n: 'THIEF',    hp: 14,  speed: 27, reward: 6,  armor: 0, air: false, shape: 0, size: 10, pal: [6, 24, 1, 8], thief: true,
-    intro: 'STEALS COINS AT THE KEEP' }
+    intro: 'STEALS COINS AT THE KEEP' },
+  /* stone giant: stops 5 tiles away and hurls a boulder. The boulder smashes
+     every tower it flies over and bounces 3 times, losing half its power each bounce */
+  { n: 'GOLEM',    hp: 85,  speed: 9,  reward: 10, armor: 3, air: false, shape: 2, size: 14, pal: [23, 11, 1, 24], golem: true, atk: 1, ar: 50, acd: 3.5, rng: true,
+    intro: 'BOULDERS BOUNCE 3 TIMES' },
+  /* stomps the ground: a shockwave hurts every tower around it */
+  { n: 'QUAKER',   hp: 70,  speed: 10, reward: 10, armor: 2, air: false, shape: 3, size: 14, pal: [3, 24, 1, 19], quake: true, atk: 1, ar: 32, acd: 4,
+    intro: 'STOMPS ALL NEARBY TOWERS' },
+  /* SECRET: a rare goblin running off with a sack of gold. Catch him! */
+  { n: 'GOLD GOBLIN', hp: 40, speed: 30, reward: 0, armor: 1, air: false, shape: 0, size: 10, pal: [6, 7, 1, 8], goblin: true }
 ];
 var BOMBER = 9, BALLOON = 10, SHADE = 11, SLINGER = 12, SHAMAN = 13, MOLE = 14, SPLITTER = 15, HEXER = 16;
 var TROLL = 17, GHOST = 18, CHARGER = 19, WARDEN = 20, GARGOYLE = 21, JUGGERNAUT = 22, THIEF = 23;
+var GOLEM = 24, QUAKER = 25, GOBLIN = 26;
+/* seasons: 8 waves each, SUMMER -> WINTER -> RAIN -> SUMMER ... Day and night
+   keep cycling inside every season. WINTER: frost towers 2x damage, +25% range,
+   deeper slow. RAIN: lightning spell drops 7 bolts at 1.5x power, tesla +30%. */
+var SEASONS = ['SUMMER', 'WINTER', 'RAIN'], SEASON_LEN = 8, season = 0;
+function seasonOf(n) { return floor((max(1, n) - 1) / SEASON_LEN) % 3; }
+var weather = [], seasonFade = 0;
 /* flying monsters only show up after wave 10 */
 var AIR_WAVE = 11;
 /* night waves: the map goes dark, shades and dark monsters come out */
@@ -525,15 +548,19 @@ var TOWER_TYPES = [
   { id: 'cannon', n: 'CANNON', cost: 40, range: 30, cd: 1.25, dmg: 8, kind: 'proj', splash: 13, air: false, ps: 150, hp: 70, unlock: 1, pc: 17,
     tag: 'GROUND SPLASH', d: 'HEAVY SHELLS BLAST GROUPS OF GROUND ENEMIES.' },
   { id: 'mortar', n: 'MORTAR', cost: 70, range: 46, minRange: 14, cd: 2.5, dmg: 15, kind: 'mortar', splash: 20, air: false, hp: 55, unlock: 4, pc: 5,
-    tag: 'LONG RANGE', d: 'LONG RANGE AND BIG BLASTS. CANNOT HIT FOES TOO CLOSE.' },
+    tag: 'LONG RANGE', d: 'LONG RANGE AND BIG BLASTS. EVERY UPGRADE ADDS 15% RANGE. CANNOT HIT FOES TOO CLOSE.' },
   { id: 'frost', n: 'FROST', cost: 35, range: 24, cd: 1.0, dmg: 1, kind: 'aoe', slow: .5, air: true, hp: 55, unlock: 1, pc: 22,
     tag: 'SLOWS ALL', d: 'ICY PULSE SLOWS AIR AND GROUND ENEMIES.' },
-  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 3.6, kind: 'proj', splash: 0, air: true, ps: 240, hp: 54, unlock: 1, pc: 14,
+  { id: 'archer', n: 'ARCHER', cost: 30, range: 34, cd: .5, dmg: 2.88, kind: 'proj', splash: 0, air: true, ps: 240, hp: 54, unlock: 1, pc: 14,
     tag: 'AIR+GROUND', d: 'FAST ARROWS HIT AIR AND GROUND.' },
   { id: 'tesla', n: 'TESLA', cost: 90, range: 30, cd: 1.1, dmg: 7, kind: 'chain', chains: 3, air: true, hp: 50, unlock: 6, pc: 22,
     tag: 'CHAIN LIGHTNING', d: 'ELECTRIC ARCS CHAIN THROUGH GROUPS, AIR TOO.' },
   { id: 'mine', n: 'GOLD MINE', cost: 120, range: 0, cd: 1, dmg: 0, kind: 'mine', air: false, hp: 60, unlock: 3, pc: 6,
-    tag: '+1 COIN/SEC', d: 'DIGS UP 1 COIN EVERY SECOND. ONLY BALLOONS AND BOSSES CAN HURT IT.' }
+    tag: '+1 COIN/SEC', d: 'DIGS UP 1 COIN EVERY SECOND. BALLOONS HUNT MINES AND BOMB THEM. BOSSES CAN HURT IT TOO.' },
+  { id: 'sniper', n: 'SNIPER', cost: 110, range: 64, cd: 2.2, dmg: 30, kind: 'proj', splash: 0, air: true, ps: 420, hp: 45, unlock: 10, pc: 19,
+    tag: 'HUGE RANGE', d: 'SLOW BUT DEADLY SHOTS FROM VERY FAR AWAY. HITS AIR TOO.' },
+  { id: 'flame', n: 'FLAMER', cost: 80, range: 20, cd: .3, dmg: 2, kind: 'flame', air: false, hp: 80, unlock: 12, pc: 5,
+    tag: 'BURNS GROUPS', d: 'SPRAYS FIRE AT GROUND ENEMIES CLOSE BY AND SETS THEM BURNING.' }
 ];
 var TOWER_ART = {
   cannon: ['...bb...', '...bb...', '..abba..', '.ahaaaa.', '.aaaaaa.', '..aaaa..'],
@@ -541,7 +568,9 @@ var TOWER_ART = {
   frost:  ['...wi...', '..wiic..', '..iicc..', '.wiiccc.', '..iicc..', '...ic...'],
   archer: ['...pff..', '...pfff.', '...p....', '.wwwwww.', '.wdwwdw.', '.wwwwww.'],
   tesla:  ['..oooo..', '.ohoooo.', '.oooooo.', '..oooo..', '...cc...', '..cccc..'],
-  mine:   ['.p....p.', '.pppppp.', '..gGgg..', '.gggggg.', '.bbbbbb.', '.bdbbdb.']
+  mine:   ['.p....p.', '.pppppp.', '..gGgg..', '.gggggg.', '.bbbbbb.', '.bdbbdb.'],
+  sniper: ['....l...', '....l...', '...lrl..', '...ww...', '..wwww..', '.wdwwdw.'],
+  flame:  ['...ff...', '..fFFf..', '..fFFf..', '.bbnbbb.', '.bdbbdb.', '.bbbbbb.']
 };
 var TOWER_LEG = {
   cannon: { a: ['#6f7689', '#7f8aa2', '#93a2c0', '#a9b8d8', '#ffd36a'], b: '#3a3c50', h: [17, 18, 18, 8, 8] },
@@ -549,7 +578,9 @@ var TOWER_LEG = {
   frost:  { i: [22, 22, 22, 18, 18], c: [21, 21, '#4b8fd6', 22, '#a6e8ff'], w: [18, 8, 8, 8, 8] },
   archer: { f: [13, 14, 14, 6, 7], p: '#4a3020', w: ['#8a5a2b', '#986432', '#a87038', '#b87e42', '#d8a24e'], d: '#2a1a10' },
   tesla:  { o: [22, 22, 18, 18, 8], h: 8, c: [4, 5, 5, 6, 7] },
-  mine:   { p: '#4a3020', g: [6, 6, 7, 7, 7], G: 8, b: ['#8a5a2b', '#986432', '#a87038', '#b87e42', '#d8a24e'], d: '#2a1a10' }
+  mine:   { p: '#4a3020', g: [6, 6, 7, 7, 7], G: 8, b: ['#8a5a2b', '#986432', '#a87038', '#b87e42', '#d8a24e'], d: '#2a1a10' },
+  sniper: { l: '#2a2a3a', r: [19, 19, 20, 20, 8], w: ['#5a4a3a', '#6a5640', '#7a6248', '#8a6e50', '#c8a050'], d: '#1c1418' },
+  flame:  { f: [5, 5, 19, 19, 20], F: [7, 7, 7, 8, 8], b: ['#5a5a6a', '#66667a', '#72728a', '#80809a', '#c0a060'], n: 19, d: '#1c1418' }
 };
 var STONE_S = [11, 11, 23, 23, 3], STONE_H = [17, 18, 24, 6, 7];
 function towerSprite(id, lv) {
@@ -568,8 +599,9 @@ var SPELLS = [
 var HALL_ART = ['...rr...', '..rRrr..', '.rRrrrr.', 'rrrrrrrr', '.wwwwww.', '.wdwwyw.', '.wdwwww.', '.wdwwww.'];
 var GEM_ART = ['..gggg..', '.gGgggg.', 'gGgggggg', 'gggggggg', '.gggggg.', '..gggg..', '...gg...', '........'];
 /* the 5-card bar: 5 towers, then swipe for the 3 spells */
-var CARD_ITEMS = [{ t: 0, s: -1 }, { t: 1, s: -1 }, { t: 2, s: -1 }, { t: 3, s: -1 }, { t: 4, s: -1 }, { t: 5, s: -1 }, { t: -1, s: 0 }, { t: -1, s: 1 }, { t: -1, s: 2 }];
-var SPELL_CARD0 = 6; /* card index of the first spell */
+var CARD_ITEMS = [{ t: 0, s: -1 }, { t: 1, s: -1 }, { t: 2, s: -1 }, { t: 3, s: -1 }, { t: 4, s: -1 }, { t: 5, s: -1 }, { t: 6, s: -1 }, { t: 7, s: -1 },
+  { t: -1, s: 0 }, { t: -1, s: 1 }, { t: -1, s: 2 }];
+var SPELL_CARD0 = 8; /* card index of the first spell */
 var CARD_MAX = (CARD_ITEMS.length - CARD_SLOTS) * CARD_STEP;
 var AIM = ['FIRST', 'LAST', 'TOUGH', 'WEAK', 'CLOSE'];
 var DMG = [1, 1.6, 2.4, 3.5, 5], MAX_LEVEL = 4;
@@ -724,6 +756,8 @@ var SFX = {
     if (id === 'archer') { if (sfxOK('f-a', 70)) tone(1400, 700, 'triangle', .05, .035); }
     else if (id === 'cannon') { if (sfxOK('f-c', 90)) { noise(.12, .16, 'lowpass', 500); tone(140, 60, 'sine', .14, .11); } }
     else if (id === 'mortar') { if (sfxOK('f-m', 120)) { tone(110, 70, 'sine', .2, .13); noise(.15, .1, 'lowpass', 300); } }
+    else if (id === 'sniper') { if (sfxOK('f-s', 150)) { noise(.08, .18, 'highpass', 2500); tone(900, 200, 'square', .1, .06); } }
+    else if (id === 'flame') { if (sfxOK('f-fl', 160)) noise(.25, .06, 'bandpass', 700); }
     else if (id === 'frost') { if (sfxOK('f-f', 120)) { tone(1500, 2200, 'sine', .12, .03); tone(1900, 2600, 'sine', .14, .025, .03); } }
     else if (sfxOK('f-t', 100)) { tone(90, 70, 'sawtooth', .12, .06); noise(.1, .07, 'highpass', 3000); }
   },
@@ -809,7 +843,7 @@ var gameState = 'title';
 var coins = 0, lives = 0, maxLives = 0, wave = 0, zonesUnlocked = 1, speed = 1, overcharge = 0;
 var towers = [], enemies = [], projectiles = [], orbs = [], halls = [], towerAt = {}, eshots = [], zones = [];
 var particles = [], rings = [], texts = [], beams = [], flashes = [], flyers = [];
-var unlockedT = [false, false, false, false, false, false], unlockedS = [false, false, false];
+var unlockedT = [false, false, false, false, false, false, false, false], unlockedS = [false, false, false];
 var spellGlow = [0, 0, 0], spellAff = [false, false, false], spellChime = [0, 0, 0], spellSel = -1, dragSpell = null, freeSpells = 0;
 var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, queue = [], waveTotal = 0, waveDone = 0, waveLeaks = 0;
 var slowMo = 0, shake = 0;
@@ -944,6 +978,8 @@ function planWave(n) {
   if (n >= 28) ground.push(THIEF);
   if (n >= 30) ground.push(WARDEN);
   if (n >= 31) ground.push(JUGGERNAUT);
+  if (n >= 21) ground.push(GOLEM);
+  if (n >= 31) ground.push(QUAKER); /* area-damage monster after wave 30 */
   /* no flying monsters until wave 11 */
   var air = n >= AIR_WAVE ? (n >= AIR_WAVE + 2 ? [4, 5] : [4]) : [];
   if (n >= 29) air.push(GARGOYLE);
@@ -976,8 +1012,10 @@ function planWave(n) {
     var ni = nightIdx(nNow ? n : n - 1), shadeP = min(.6, .35 + ni * .04), darkP = min(.85, .45 + ni * .06);
     for (i = na; i < nb; i++) {
       if (ENEMY_TYPES[list[i].type].air) { list[i].dark = rand() < darkP * .8; continue; }
-      if (rand() < shadeP) list[i].type = SHADE;
-      else list[i].dark = rand() < darkP;
+      /* only basic monsters turn into shades - specialists keep their tricks
+         (before, slingers/bombers became shades and night barely hurt towers) */
+      if (list[i].type <= 2 || list[i].type === 7) { if (rand() < shadeP) { list[i].type = SHADE; continue; } }
+      list[i].dark = rand() < darkP;
     }
   }
   /* enemies come down the OPEN roads in small groups, switching road every few */
@@ -994,6 +1032,8 @@ function planWave(n) {
     if (n >= 20 && n % 10 === 0) list.push({ type: 3, elite: false, wait: 3, route: pick(open) });
     if (n >= 30) list.push({ type: bt === 6 ? 3 : 6, elite: false, wait: 3, route: pick(open) });
   }
+  /* SECRET: now and then a gold goblin sneaks into the wave */
+  if (n >= 6 && rand() < .12) list.splice(floor(rand() * list.length), 0, { type: GOBLIN, elite: false, wait: .4, route: pick(open) });
   return { list: list, theme: theme, night: isNight(n) };
 }
 function nightFalls() {
@@ -1002,6 +1042,7 @@ function nightFalls() {
   pushBanner('NIGHT ' + (nightIdx(wave) + 1) + ' FALLS...', 16);
   pushBanner('SHADES HIDE IN THE DARK', 15);
   pushBanner('NO LIGHTNING AT NIGHT', 3);
+  captain('night', 16);
   if (spellSel === 2) spellSel = -1;
   SFX.bossWarn(); haptic(50); shake = max(shake, 3);
 }
@@ -1010,6 +1051,7 @@ function dawnBreaks() {
   nightOn = false;
   addGems(1);
   pushBanner('DAWN! SURVIVED +1 GEM', 7);
+  captain('dawn', 7);
   whiteFlash = max(whiteFlash, .25); SFX.unlock(); haptic(25);
 }
 function earlyBonus() { return ceil(nextWaveTimer / 2) * (1 + floor(wave / 10)); }
@@ -1024,6 +1066,16 @@ function startWave(early) {
   }
   wave++;
   if (wave >= 100 && wave % 10 === 0) overcharge += .1;
+  /* seasons change every 8 waves */
+  var ns = seasonOf(wave);
+  if (ns !== season) {
+    season = ns; seasonFade = 1;
+    pushBanner(SEASONS[season] + ' ARRIVES!', season === 1 ? 18 : season === 2 ? 22 : 6);
+    if (season === 1) pushBanner('FROST TOWERS 2X POWER', 18);
+    else if (season === 2) pushBanner('LIGHTNING 7 BOLTS 1.5X', 22);
+    captain(SEASONS[season].toLowerCase(), season === 1 ? 18 : season === 2 ? 22 : 6);
+    SFX.unlock();
+  } else if (wave === 1) captain('start', 7);
   var plan = planWave(wave), i;
   queue = plan.list; waveTotal = queue.length; waveDone = 0; waveLeaks = 0;
   waveActive = true; nextWaveTimer = 0; spawnTimer = .5;
@@ -1064,8 +1116,10 @@ function startWave(early) {
 }
 function makeEnemy(type, elite, route, dark) {
   var def = ENEMY_TYPES[type];
-  var hp = max(1, round(def.hp * pow(1.09, wave - 1) * (def.boss ? 1 + (wave - 1) * .02 : 1) * (elite ? 2.2 : 1) * (dark ? 1.5 + .15 * nightIdx(wave) : 1)));
-  return { def: def, type: type, hp: hp, maxHp: hp, armor: def.armor + (elite ? 1 : 0) + (dark ? 1 : 0), air: def.air, elite: elite, route: route, dark: !!dark || !!def.shadow,
+  /* at night every monster is 1.5x stronger, a boss 1.3x */
+  var nightM = (dark || nightOn || def.shadow) ? (def.boss ? 1.3 : 1.5) : 1;
+  var hp = max(1, round(def.hp * pow(1.09, wave - 1) * (def.boss ? 1 + (wave - 1) * .02 : 1) * (elite ? 2.2 : 1) * nightM));
+  return { burnT: 0, burnD: 0, mineT: null, mineCd: .8, hx: 0, hy: 0, said: false, def: def, type: type, hp: hp, maxHp: hp, armor: def.armor + (elite ? 1 : 0) + (dark ? 1 : 0), air: def.air, elite: elite, route: route, dark: !!dark || !!def.shadow,
     speed: def.speed * (elite ? .9 : 1) * (dark ? 1.1 : 1), d: 0, x: 0, y: 0, rem: 9999, slowT: 0, slowMul: 1, flash: 0,
     bob: rand() * 6.28, atkCd: .6 + rand() * .8, stun: 0, dead: false, size: def.size, enraged: false, minion: false,
     charge: null, off: false, fuse: 0, healCd: 2 + rand(), burT: 1.5 + rand() * 2, under: false,
@@ -1117,13 +1171,17 @@ function spawnEnemy(q) {
     else { ex = WORLD_W + 8; ey = 10 + rand() * (WORLD_H - 20); }
     e.x = ex; e.y = ey;
     e.tx = basePos[0] + (rand() - .5) * 8; e.ty = basePos[1] + (rand() - .5) * 8;
+    e.hx = e.tx; e.hy = e.ty;
   } else {
     var p = pathToXY(rt, 0);
     e.x = p[0]; e.y = p[1];
   }
   enemies.push(e);
   rt.pulse = .6;
-  if (e.def.boss) { shake = max(shake, 3); haptic(30); }
+  if (e.def.boss) { shake = max(shake, 3); haptic(30); say(e, pick(BOSS_TALK), 19, 3); }
+  else if (e.def.goblin) { say(e, 'HEHE! CATCH ME!', 6, 2.5); pushBanner('A GOLD GOBLIN?!', 6); SFX.unlock(); }
+  else if (e.def.golem && !e.minion && rand() < .3) say(e, 'ME THROW ROCK', 23, 2);
+  else if (rand() < .04) say(e, pick(MOB_TALK), 19, 1.8);
 }
 /* an enraged boss calls for help */
 function spawnMinions(b) {
@@ -1140,6 +1198,7 @@ function spawnMinions(b) {
 function enrage(e) {
   e.enraged = true; e.speed *= 1.2;
   pushBanner('BOSS ENRAGED!', 19);
+  say(e, pick(['NOW I AM ANGRY!', 'YOU WILL PAY!', 'MINIONS! TO ME!']), 20, 2.5);
   floatText(e.x, e.y - 16, 'ENRAGED!', 19);
   ring(e.x, e.y, 22, 19); shake = max(shake, 6); haptic(45); SFX.enrage();
   spawnMinions(e);
@@ -1175,17 +1234,27 @@ function updateEnemies(dt) {
     }
     if (e.def.warden) { e.wardCd -= dt; if (e.wardCd <= 0) { e.wardCd = .5; wardenAura(e); } }
     if (e.shieldT > 0) e.shieldT -= dt;
+    /* flamer fire keeps burning for a while */
+    if (e.burnT > 0) {
+      e.burnT -= dt;
+      if (!e.under && !e.ph) {
+        e.hp -= e.burnD * dt;
+        if (rand() < dt * 8 && particles.length < 450) particles.push({ x: e.x + (rand() - .5) * 6, y: e.y - 3, vx: 0, vy: -12, g: 0, life: .3, max: .3, color: rand() < .5 ? 5 : 7, size: 1 });
+        if (e.hp <= 0) { kill(e); continue; }
+      }
+    }
     if (e.def.dash) {
       if (e.dash > 0) e.dash -= dt;
       e.dashT -= dt;
       if (e.dashT <= 0) { e.dash = .7; e.dashT = 3 + rand() * 1.5; }
     }
-    if (e.def.atk && !e.def.bomb && !e.under && canAttackTowers(e)) { e.atkCd -= dt; if (e.atkCd <= 0 && e.stun <= 0) enemyAttack(e); }
+    if (e.def.atk && !e.def.bomb && !e.under && !e.mineT && canAttackTowers(e)) { e.atkCd -= dt; if (e.atkCd <= 0 && e.stun <= 0) enemyAttack(e); }
     if (e.stun > 0) { e.stun -= dt; continue; }
     if (e.ph && e.def.stone) continue; /* a stone gargoyle hangs still */
     sp = e.speed * (e.slowT > 0 ? e.slowMul : 1) * (e.under ? 1.4 : 1) * (e.dash > 0 ? 2.6 : 1);
     if (e.dash > 0 && rand() < dt * 20 && particles.length < 450) particles.push({ x: e.x, y: e.y + 3, vx: (rand() - .5) * 10, vy: -4, g: 0, life: .3, max: .3, color: 3, size: 1 });
     if (e.def.bomb && bomberStep(e, dt, sp)) continue;
+    if (e.def.balloon && balloonStep(e, dt, sp)) continue;
     if (e.air) {
       var dx = e.tx - e.x, dy = e.ty - e.y, dd = hypot(dx, dy);
       if (dd < 3) { leak(e); continue; }
@@ -1222,7 +1291,9 @@ function capDmg(t, boss) { return max(1, round(t.maxHp * (boss ? .06 : .03))); }
 function enemyAttack(e) {
   var def = e.def, t = nearestTower(e.x, e.y, def.ar, e);
   if (!t) { e.atkCd = .2; return; }
-  e.atkCd = def.boss ? 1 : 3 * (1 + rand() * .15);
+  e.atkCd = def.boss ? 1 : max(3, def.acd || 3) * (1 + rand() * .15);
+  if (def.golem) { throwBoulder(e, t); return; }
+  if (def.quake) { quakeStomp(e); return; }
   if (def.rng) {
     var d = hypot(t.x - e.x, t.y - e.y);
     eshots.push({ x: e.x, y: e.y - 5, sx: e.x, sy: e.y - 5, t: 0, dur: def.balloon ? .7 : max(.2, d / 80), tower: t, boss: !!def.boss,
@@ -1281,7 +1352,7 @@ function strikeTower(t, boss, splash, big, mineOK) {
 function damageTower(t, dmg, big) {
   if (towers.indexOf(t) < 0) return;
   t.hp -= dmg; t.hurt = .25;
-  if (big || dmg >= 6) floatText(t.x, t.y - 10, '-' + dmg, 19);
+  if (big || dmg >= 6 || nightOn) floatText(t.x, t.y - 10, '-' + dmg, 19); /* always show hits in the dark */
   burst(t.x, t.y - 2, [23, 11, 19], big ? 8 : 3, big ? 24 : 14);
   if (!firstHurt) { firstHurt = true; pushBanner('ENEMIES HIT TOWERS!', 19); pushBanner('TAP A TOWER > FIX', 7); }
   if (t.hp <= 0) { destroyTower(t); return; }
@@ -1300,11 +1371,13 @@ function destroyTower(t) {
   shake = max(shake, 7);
   SFX.crumble(); haptic(90);
   pushBanner(def.n + ' DESTROYED!', 19);
+  if (rand() < .5) captain('lost', 19);
 }
 function updateEShots(dt) {
   var i, s, k;
   for (i = 0; i < eshots.length; i++) {
     s = eshots[i];
+    if (s.boulder) { updateBoulder(s, dt); continue; }
     if (towers.indexOf(s.tower) < 0) { s.done = true; continue; }
     s.t += dt; k = min(1, s.t / s.dur);
     if (s.bomb) { s.x = lerp(s.sx, s.tower.x, k); s.y = lerp(s.sy, s.tower.y - 3, k * k); }
@@ -1316,7 +1389,8 @@ function updateEShots(dt) {
         s.tower.hex = 4; ring(s.tower.x, s.tower.y, 10, 16); burst(s.tower.x, s.tower.y, [16, 15, 18], 10, 24);
         floatText(s.tower.x, s.tower.y - 12, 'HEXED!', 16); SFX.deny();
       }
-      strikeTower(s.tower, s.boss, s.splash, s.big, s.mine);
+      if (s.mineDmg) { damageTower(s.tower, max(1, round(s.tower.maxHp * s.mineDmg)), true); shake = max(shake, 3); }
+      else strikeTower(s.tower, s.boss, s.splash, s.big, s.mine);
     }
   }
   if (eshots.length) eshots = eshots.filter(function (q) { return !q.done; });
@@ -1346,6 +1420,8 @@ function kill(e) {
   burst(e.x, e.y, e.def.pal.concat([8]), boss ? 40 : 10, boss ? 70 : 30);
   rings.push({ x: e.x, y: e.y, r: 2, maxR: boss ? 26 : 9, life: .25, max: .25, color: 8 });
   if (e.elite) { floatText(e.x, e.y - 14, 'ELITE!', 6); coinFlyer(e.x, e.y); }
+  if (e.def.goblin) goblinCaught(e);
+  if (boss) say(e, pick(['THIS... IS NOT OVER', 'IMPOSSIBLE!', 'ARGH! TOO STRONG!']), 19, 2.2);
   /* a shot bomber goes off where it stands and hurts nearby enemies instead */
   if (e.def.split) splitEnemy(e);
   if (e.def.bomb) {
@@ -1361,11 +1437,12 @@ function kill(e) {
     coinRain(8, worldToScreen(e.x, e.y)[0], clamp(worldToScreen(e.x, e.y)[1], MAP_Y + 10, MAP_B - 10));
     orbs.push({ x: e.x, y: e.y, life: 20, bob: 0 });
     gainLives(5, 'BOSS SLAIN +5 LIVES');
+    setTimeout(function () { if (gameState === 'play') captain('boss', 14); }, 1500);
   }
   checkAch();
 }
-/* lives can be won back: +5 for a boss kill, +2 for a wave with no leaks.
-   These can go above the starting maximum. */
+/* lives can be won back only by killing a boss: +5 each.
+   This can go above the starting maximum. */
 function gainLives(n, msg) {
   if (gameState !== 'play') return;
   lives += n; maxLives = max(maxLives, lives); livesPulse = .9;
@@ -1375,6 +1452,12 @@ function gainLives(n, msg) {
 }
 function leak(e) {
   if (e.dead) return;
+  if (e.def.goblin) {
+    /* the gold goblin just runs off with his sack - no lives lost */
+    e.dead = true; waveDone++;
+    say(e, 'BYE BYE! HEHE!', 6, 2); pushBanner('THE GOBLIN GOT AWAY!', 3);
+    return;
+  }
   e.dead = true; waveDone++; waveLeaks++;
   var cost = e.def.boss ? 5 : 1;
   lives = max(0, lives - cost);
@@ -1387,6 +1470,7 @@ function leak(e) {
   }
   burst(basePos[0], basePos[1], [19, 20, 6], 14, 30);
   if (wave >= DIG_WAVE && gameState === 'play' && lives > 0) digRoute(e.def.boss ? 3 : 1);
+  if (lives > 0 && lives <= 5 && rand() < .5) captain('low', 19);
   if (lives <= 0) gameOverNow();
 }
 function waveCleared() {
@@ -1397,7 +1481,6 @@ function waveCleared() {
   pushBanner('WAVE ' + wave + ' CLEAR +' + total, 15);
   coinRain(min(8, 2 + floor(total / 6)), 50, MAP_Y + 40);
   for (i = 0; i < halls.length; i++) floatText(halls[i].x + 10, halls[i].y - 4, '+3', 6);
-  if (!waveLeaks) gainLives(2, 'PERFECT WAVE +2 LIVES');
   /* damage is NOT repaired between waves: FIX towers or cast HEAL */
   for (i = 0; i < towers.length; i++) if (towers[i].hp < towers[i].maxHp * .6) hurt++;
   if (hurt) pushBanner(hurt + (hurt > 1 ? ' TOWERS NEED FIX' : ' TOWER NEEDS FIX'), 19);
@@ -1425,9 +1508,214 @@ function gameOverNow() {
   checkAch();
 }
 
+/* ================= dialogs: speech bubbles over the keep and monsters ================= */
+var bubbles = [];
+var CAPTAIN = {
+  start: ['HOLD THE LINE, MY LORD!', 'BUILD BY THE ROAD!', 'HERE THEY COME!'],
+  night: ['LIGHT THE TORCHES!', 'I HEAR THEM IN THE DARK', 'STAY AWAKE, LADS!'],
+  dawn: ['WE SURVIVED THE NIGHT!', 'THE SUN! WE LIVE!'],
+  low: ['THE GATE IS CRACKING!', 'WE CANNOT HOLD LONG!', 'MY LORD, HELP US!'],
+  boss: ['HUZZAH! THE BEAST FELL!', 'GLORY TO GRIMHOLD!'],
+  road: ['THEY DUG A NEW ROAD!', 'GUARD THE NEW PATH!'],
+  lost: ['WE LOST A TOWER!', 'REBUILD IT, QUICK!'],
+  winter: ['BRR! WINTER IS HERE', 'FROST TOWERS LOVE SNOW'],
+  rain: ['STORM CLOUDS ABOVE!', 'RAIN FEEDS LIGHTNING'],
+  summer: ['SUMMER AGAIN. NICE.', 'WARM DAYS, HOT FIGHTS'],
+  poke: ['YES, MY LORD?', 'I AM ON DUTY!', 'STOP POKING ME', 'THE TEA IS COLD AGAIN', 'DO I GET A RAISE?',
+    'I SAW A GOLD GOBLIN!', 'TREES HIDE SECRETS...', 'OUCH. MY ARMOR.', 'KEEP TAPPING. MAYBE.']
+};
+var BOSS_TALK = ['YOUR WALLS WILL FALL!', 'I SMELL FRESH STONE', 'NONE SHALL STAND!', 'I EAT TOWERS FOR LUNCH', 'BOW TO ME, LITTLE KEEP'];
+var MOB_TALK = ['GRR!', 'FOR THE HORDE!', 'SNACK TIME', 'I SEE YOU...', 'CHAAARGE!', 'WHO BUILT THAT?'];
+var keepSpeaker = { x: 0, y: 0, size: 14 };
+function say(o, s, c, dur) {
+  if (!o || !s) return;
+  for (var i = 0; i < bubbles.length; i++) if (bubbles[i].o === o) { bubbles.splice(i, 1); break; }
+  bubbles.push({ o: o, x: o.x, y: o.y, s: s, c: c || 8, life: dur || 2.6, max: dur || 2.6 });
+  if (bubbles.length > 3) bubbles.shift();
+}
+function captain(kind, c) {
+  keepSpeaker.x = basePos[0]; keepSpeaker.y = basePos[1] - 4;
+  say(keepSpeaker, pick(CAPTAIN[kind]), c || 7, 3);
+}
+function updateBubbles(dt) {
+  for (var i = 0; i < bubbles.length; i++) {
+    var b = bubbles[i];
+    b.life -= dt;
+    if (b.o && !b.o.dead) { b.x = b.o.x; b.y = b.o.y; }
+  }
+  if (bubbles.length) bubbles = bubbles.filter(function (b) { return b.life > 0; });
+}
+function drawBubbles() {
+  var g = screen, i, b, p, w, bx, by, sz;
+  for (i = 0; i < bubbles.length; i++) {
+    b = bubbles[i]; sz = (b.o && b.o.size) || 10;
+    p = worldToScreen(b.x, b.y - sz * .6 - 4);
+    w = textW(b.s) + 5;
+    bx = clamp(p[0], w / 2 + 1, W - w / 2 - 1); by = p[1] - 10;
+    if (by < MAP_Y + 1 || by > MAP_B - 9) continue;
+    g.globalAlpha = clamp(b.life * 3, 0, 1);
+    fill(g, bx - w / 2, by, w, 9, 1);
+    fill(g, bx - w / 2, by, w, 1, b.c); fill(g, bx - w / 2, by + 8, w, 1, b.c);
+    fill(g, bx - w / 2, by, 1, 9, b.c); fill(g, bx + w / 2 - 1, by, 1, 9, b.c);
+    fill(g, clamp(p[0], bx - w / 2 + 2, bx + w / 2 - 3), by + 9, 2, 2, b.c);
+    text(b.s, bx + 1, by + 2, 8);
+  }
+  g.globalAlpha = 1;
+}
+
+/* ================= secrets ================= */
+/* tap a tree 5 times fast and it drops what it was hiding (once per tree);
+   poke the keep and the captain talks - poke him 13 times for a royal gift */
+var treeTaps = {}, treeDone = {}, keepTaps = 0, keepGift = false, keepTapT = 0;
+function secretTap(c, r) {
+  var k = cellAt(c, r), now = nowMs();
+  if (grid[k] === G_TREE) {
+    if (treeDone[k]) { floatText(c * TILE + 5, r * TILE - 2, 'EMPTY', 3); return true; }
+    var tt = treeTaps[k] || { n: 0, t: 0 };
+    tt.n = now - tt.t < 700 ? tt.n + 1 : 1; tt.t = now; treeTaps[k] = tt;
+    var tx = c * TILE + 5, ty = r * TILE + 5;
+    burst(tx, ty - 6, [4, 5, 6], 4, 14); shake = max(shake, 1.5); SFX.tap();
+    if (tt.n === 3) say({ x: tx, y: ty, size: 12 }, 'OUCH! STOP IT!', 13, 1.8);
+    if (tt.n >= 5) {
+      treeDone[k] = true;
+      var gold = 15 + wave * 2;
+      coins += gold; floatText(tx, ty - 10, '+' + gold, 6); coinFlyer(tx, ty); coinFlyer(tx, ty);
+      if (rand() < .2) { addGems(1); floatText(tx, ty - 18, '+1 GEM!', 14); }
+      pushBanner('SECRET: TREE STASH!', 6);
+      say({ x: tx, y: ty, size: 12 }, 'FINE! TAKE IT!', 13, 2.2);
+      SFX.coin(); haptic(30); stats.secrets = (stats.secrets || 0) + 1;
+    }
+    return true;
+  }
+  if (grid[k] === G_BASE || grid[k] === G_KEEP) {
+    keepTaps = now - keepTapT < 900 ? keepTaps + 1 : 1; keepTapT = now;
+    if (keepTaps >= 13 && !keepGift) {
+      keepGift = true; keepTaps = 0;
+      freeSpells = min(MAX_FREE, freeSpells + 1);
+      keepSpeaker.x = basePos[0]; keepSpeaker.y = basePos[1] - 4;
+      say(keepSpeaker, 'THE KING SENDS A GIFT', 14, 3);
+      pushBanner("SECRET: KING'S GIFT!", 14); pushBanner('+1 FREE SPELL', 16);
+      ring(basePos[0], basePos[1], 24, 14); burst(basePos[0], basePos[1], [14, 16, 8], 20, 40); SFX.orb(); haptic(40);
+    } else captain('poke', 7);
+    SFX.tap();
+    return true;
+  }
+  return false;
+}
+/* gold goblin: worth a fortune if you catch him, gone if he reaches the keep */
+function goblinCaught(e) {
+  var gold = 60 + wave * 3;
+  coins += gold; addGems(1);
+  floatText(e.x, e.y - 14, '+' + gold + ' +1 GEM', 6);
+  coinRain(8, worldToScreen(e.x, e.y)[0], clamp(worldToScreen(e.x, e.y)[1], MAP_Y + 10, MAP_B - 10));
+  pushBanner('GOLD GOBLIN CAUGHT!', 6);
+  say(e, 'NOOO! MY GOLD!', 6, 2.2);
+  stats.secrets = (stats.secrets || 0) + 1;
+  SFX.best(); haptic(40);
+}
+
+/* ================= special monster attacks ================= */
+function nearestMine(x, y) {
+  var b = null, bd = 1e9, j, t, d;
+  for (j = 0; j < towers.length; j++) {
+    t = towers[j];
+    if (t.drop > 0 || TOWER_TYPES[t.type].kind !== 'mine') continue;
+    d = hypot(t.x - x, t.y - y);
+    if (d < bd) { bd = d; b = t; }
+  }
+  return b;
+}
+/* balloons fly to the nearest gold mine, hover over it and bomb it until it
+   is gone (20% of its HP per bomb), then go for the next mine or the keep */
+function balloonStep(e, dt, sp) {
+  if (e.mineT && towers.indexOf(e.mineT) < 0) { e.mineT = null; e.tx = e.hx; e.ty = e.hy; }
+  if (!e.mineT) {
+    e.mineT = nearestMine(e.x, e.y);
+    if (!e.mineT) return false;
+    if (!e.said) { e.said = true; say(e, 'I SMELL GOLD!', 6, 2); }
+  }
+  var m = e.mineT, dx = m.x - e.x, dy = m.y - 4 - e.y, dd = hypot(dx, dy);
+  e.rem = dd + hypot(m.x - basePos[0], m.y - basePos[1]);
+  if (dd > 2) { var st = min(dd, sp * dt); e.x += dx / dd * st; e.y += dy / dd * st; return true; }
+  e.mineCd -= dt;
+  if (e.mineCd <= 0) {
+    e.mineCd = 2.4;
+    eshots.push({ x: e.x, y: e.y - 5, sx: e.x, sy: e.y - 5, t: 0, dur: .6, tower: m, boss: false, splash: 0, big: true, bomb: true, mineDmg: .2 });
+    SFX.fuse();
+  }
+  return true;
+}
+/* golem boulder: flies at a tower, smashes every tower it passes over, then
+   bounces to the next tower up to 3 times, losing half its power each bounce */
+function throwBoulder(e, t) {
+  var d = hypot(t.x - e.x, t.y - e.y);
+  eshots.push({ boulder: true, x: e.x, y: e.y - 6, sx: e.x, sy: e.y, ex: t.x, ey: t.y, t: 0, dur: max(.35, d / 70), tower: t, mult: 1, bounces: 3, hit: [] });
+  e.stun = max(e.stun, .6);
+  SFX.thump();
+}
+function boulderHit(u, mult) {
+  damageTower(u, max(1, round(u.maxHp * .06 * mult)), mult >= 1);
+  burst(u.x, u.y, [23, 11, 24, 3], mult >= 1 ? 10 : 6, 24);
+  shake = max(shake, 2 + 2 * mult); SFX.thump();
+}
+function updateBoulder(s, dt) {
+  s.t += dt;
+  var k = min(1, s.t / s.dur), gx = lerp(s.sx, s.ex, k), gy = lerp(s.sy, s.ey, k), j, u;
+  s.x = gx; s.y = gy - 4 - sin(k * M.PI) * (6 + s.mult * 6);
+  /* anything in the way gets smashed */
+  for (j = 0; j < towers.length; j++) {
+    u = towers[j];
+    if (u === s.tower || s.hit.indexOf(u) >= 0 || TOWER_TYPES[u.type].kind === 'mine') continue;
+    if (hypot(u.x - gx, u.y - gy) < 6) { s.hit.push(u); boulderHit(u, s.mult); }
+  }
+  if (k < 1) return;
+  var last = s.tower;
+  if (towers.indexOf(last) >= 0 && s.hit.indexOf(last) < 0) boulderHit(last, s.mult);
+  else { burst(gx, gy, [23, 11, 3], 8, 20); scorch(gx, gy); }
+  if (s.bounces > 0) {
+    var nb = null, nd = 40;
+    for (j = 0; j < towers.length; j++) {
+      u = towers[j];
+      if (u === last || TOWER_TYPES[u.type].kind === 'mine') continue;
+      var dd = hypot(u.x - gx, u.y - gy);
+      if (dd < nd) { nd = dd; nb = u; }
+    }
+    if (nb) {
+      s.sx = gx; s.sy = gy; s.ex = nb.x; s.ey = nb.y; s.tower = nb; s.t = 0; s.dur = max(.3, nd / 70);
+      s.mult *= .5; s.bounces--; s.hit = [last];
+      floatText(gx, gy - 8, 'BOUNCE', 23);
+      return;
+    }
+  }
+  s.done = true;
+}
+/* quaker stomp: a shockwave that hurts every tower around it */
+function quakeStomp(e) {
+  var j, u, n = 0;
+  for (j = 0; j < towers.length; j++) {
+    u = towers[j];
+    if (u.drop > 0 || TOWER_TYPES[u.type].kind === 'mine' || hypot(u.x - e.x, u.y - e.y) > e.def.ar) continue;
+    damageTower(u, capDmg(u, false), true); n++;
+  }
+  ring(e.x, e.y, e.def.ar, 23); ring(e.x, e.y, e.def.ar * .6, 3);
+  burst(e.x, e.y + 2, [3, 24, 23], 14, 34); scorch(e.x, e.y);
+  e.stun = max(e.stun, .6);
+  if (n) { shake = max(shake, 5); SFX.smash(); softBuzz(); }
+}
+
 /* ================= towers ================= */
-function towerRange(t) { return TOWER_TYPES[t.type].range + 3 * t.level; }
-function towerDmg(t) { return TOWER_TYPES[t.type].dmg * DMG[t.level] * (1 + overcharge) * dmgMult(); }
+function towerRange(t) {
+  var def = TOWER_TYPES[t.type];
+  if (def.kind === 'mortar') return def.range * pow(1.15, t.level); /* +15% range per upgrade */
+  if (def.kind === 'aoe' && season === 1) return (def.range + 3 * t.level) * 1.25; /* winter: frost reaches further */
+  return def.range + 3 * t.level;
+}
+function towerDmg(t) {
+  var def = TOWER_TYPES[t.type], sm = 1;
+  if (season === 1 && def.kind === 'aoe') sm = 2;      /* winter: frost hits twice as hard */
+  if (season === 2 && def.kind === 'chain') sm = 1.3;  /* rain: tesla arcs hit harder */
+  return def.dmg * DMG[t.level] * (1 + overcharge) * dmgMult() * sm;
+}
 function upgradeCost(t) { return round(TOWER_TYPES[t.type].cost * (.75 + .5 * t.level)); }
 function sellValue(t) { return floor(t.spent * .5); }
 function towerMaxHp(t) { return round(TOWER_TYPES[t.type].hp * hpMult() * (1 + .5 * t.level)); }
@@ -1544,13 +1832,30 @@ function fire(t, def, target, dmg, range, crit) {
     burst(t.x, t.y - 6, [23, 17], 4, 12);
   } else if (def.kind === 'aoe') {
     rings.push({ x: t.x, y: t.y, r: 3, maxR: range, life: .45, max: .45, color: 22 });
-    var slow = def.slow - .05 * t.level;
+    var slow = def.slow - .05 * t.level - (season === 1 ? .15 : 0); /* winter: deeper freeze */
     for (i = 0; i < enemies.length; i++) {
       e = enemies[i];
       if (e.dead || (e.air && !def.air)) continue;
       if (hypot(e.x - t.x, e.y - t.y) <= range) hit(e, dmg, { slow: slow });
     }
     for (i = 0; i < 5; i++) particles.push({ x: t.x + (rand() - .5) * range * 1.2, y: t.y + (rand() - .5) * range * 1.2, vx: 0, vy: 6, g: 0, life: .5, max: .5, color: 18, size: 1 });
+  } else if (def.kind === 'flame') {
+    /* fire cone toward the target: hits every ground enemy inside it and sets it burning */
+    var ang = M.atan2(target.y - t.y, target.x - t.x), da;
+    for (i = 0; i < enemies.length; i++) {
+      e = enemies[i];
+      if (e.dead || e.air || e.under || e.ph) continue;
+      var fd = hypot(e.x - t.x, e.y - t.y);
+      if (fd > range) continue;
+      da = abs(((M.atan2(e.y - t.y, e.x - t.x) - ang + 9.4248) % 6.2832) - 3.1416);
+      if (da > .6 && fd > 6) continue;
+      hit(e, dmg, { crit: crit && e === target });
+      e.burnT = 2.5; e.burnD = max(e.burnD || 0, dmg * 1.2);
+    }
+    for (i = 0; i < 4 && particles.length < 450; i++) {
+      var sp2 = 30 + rand() * 30, a2 = ang + (rand() - .5) * 1;
+      particles.push({ x: t.x + cos(ang) * 4, y: t.y - 3 + sin(ang) * 4, vx: cos(a2) * sp2, vy: sin(a2) * sp2, g: 0, life: .3, max: .3, color: pick([5, 7, 19, 6]), size: 1 });
+    }
   } else if (def.kind === 'chain') {
     var last = t, used = 0, done = [], maxChains = def.chains + t.level, cur = target, mult = 1;
     while (cur && used < maxChains) {
@@ -1630,8 +1935,10 @@ function castSpellAt(i, wx, wy) {
     for (k = 0; k < enemies.length; k++) { e = enemies[k]; if (!e.dead && hypot(e.x - wx, e.y - wy) <= s.rad) list.push(e); }
     if (!list.length) { floatText(wx, wy, 'NO ENEMIES HERE', 3); SFX.deny(); return false; }
     /* 5 bolts hit the ground one after another inside the circle */
-    for (k = 0; k < BOLT_COUNT; k++) bolts.push({ t: k * .24, x: wx, y: wy, r: s.rad });
-    zones.push({ x: wx, y: wy, r: s.rad, c: 22, life: BOLT_COUNT * .24 + .3, max: BOLT_COUNT * .24 + .3 });
+    /* rain: 7 bolts at 1.5x power */
+    var nb = season === 2 ? 7 : BOLT_COUNT, pw = season === 2 ? 1.5 : 1;
+    for (k = 0; k < nb; k++) bolts.push({ t: k * .24, x: wx, y: wy, r: s.rad, pw: pw });
+    zones.push({ x: wx, y: wy, r: s.rad, c: 22, life: nb * .24 + .3, max: nb * .24 + .3 });
   } else if (s.id === 'heal') {
     var inRad = 0;
     for (k = 0; k < towers.length; k++) {
@@ -1685,7 +1992,7 @@ function strikeBolt(b) {
     e = enemies[k];
     if (e.dead || hypot(e.x - x, e.y - y) > BOLT_R) continue;
     e.stun = max(e.stun, e.def.boss ? .3 : 1);
-    hit(e, max(25 + wave * 4, e.maxHp * (e.def.boss ? .1 : .4)), { pierce: true });
+    hit(e, max(25 + wave * 4, e.maxHp * (e.def.boss ? .1 : .4)) * (b.pw || 1), { pierce: true });
   }
   whiteFlash = max(whiteFlash, .22); shake = max(shake, 5); SFX.lightning(); haptic(60);
 }
@@ -1828,12 +2135,14 @@ function update(dt) {
   updateBolts(dt);
   updateOrbs(dt);
   updateEffects(dt);
+  updateBubbles(dt);
   if (waveActive && !queue.length && !enemies.length && gameState === 'play') waveCleared();
 }
 /* real-time UI animation (keeps running while paused) */
 function tickUI(dt) {
   var i, f, t;
   updateCam(dt);
+  if (seasonFade > 0) seasonFade = max(0, seasonFade - dt * .5);
   if (!(gest && gest.mode === 'scroll')) {
     cardScroll += (cardTarget - cardScroll) * min(1, dt * 14);
     if (abs(cardTarget - cardScroll) < .2) cardScroll = cardTarget;
@@ -1885,9 +2194,10 @@ function startGame() {
 /* play again: reset everything in place and roll a brand new map
    (no page reload, which is unreliable inside the Android WebView) */
 function restart() {
-  towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = []; bolts = [];
+  towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = []; bolts = []; bubbles = [];
+  season = 0; seasonFade = 0; treeTaps = {}; treeDone = {}; keepTaps = 0; keepGift = false;
 particles = []; rings = []; texts = []; beams = []; flashes = []; flyers = [];
-  unlockedT = [false, false, false, false, false, false]; unlockedS = [false, false, false];
+  unlockedT = [false, false, false, false, false, false, false, false]; unlockedS = [false, false, false];
   spellGlow = [0, 0, 0]; spellAff = [false, false, false]; spellChime = [0, 0, 0]; spellSel = -1; dragSpell = null; freeSpells = 0;
   waveActive = false; nextWaveTimer = 0; spawnTimer = 0; queue = []; waveTotal = 0; waveDone = 0; waveLeaks = 0;
   slowMo = 0; shake = 0; redFlash = 0; whiteFlash = 0; greenFlash = 0;
@@ -2210,6 +2520,14 @@ function drawEnemies(airPass) {
       fill(g, e.x, ey - 4 + sin(realTime * 5 + i), 1, 1, 18);
     } else if (e.def.split) {
       fill(g, e.x, ey + 2, 1, 6, 1); fill(g, e.x - 1, ey + 4, 1, 1, 1);
+    } else if (e.def.goblin) {
+      /* sack of gold + sparkle */
+      fill(g, e.x + 2, ey + 1, 5, 5, 6); fill(g, e.x + 3, ey, 3, 1, 24); fill(g, e.x + 3, ey + 2, 1, 1, 7);
+      if ((realTime * 6 + i | 0) % 3 === 0) fill(g, e.x - 4 + M.random() * 8, ey - 2 + M.random() * 4, 1, 1, 8);
+    } else if (e.def.golem) {
+      fill(g, e.x + 4, ey - 1, 4, 4, 23); fill(g, e.x + 5, ey, 1, 1, 11);
+    } else if (e.def.quake) {
+      fill(g, ex + 1, ey + size - 2, 4, 2, 24); fill(g, ex + size - 5, ey + size - 2, 4, 2, 24);
     }
     if (e.dark && !e.def.shadow) { g.globalAlpha = .5; fill(g, ex + 1, ey + 1, size - 2, size - 2, 1); g.globalAlpha = 1; }
     if (e.dark) { fill(g, e.x - 2, ey + 3, 1, 1, 16); fill(g, e.x + 1, ey + 3, 1, 1, 16); }
@@ -2230,6 +2548,9 @@ function drawProjectiles() {
     if (p.kind === 'mortar') {
       g.globalAlpha = .3; fill(g, p.gx - 2, p.gy, 4, 2, 1); g.globalAlpha = 1;
       fill(g, p.x - 1, p.y - 1, 3, 3, 1); fill(g, p.x, p.y - 1, 1, 1, 23);
+    } else if (p.kind === 'sniper') {
+      g.globalAlpha = .5; fill(g, p.x - p.vx * 6, p.y - p.vy * 6, 1, 1, 8); fill(g, p.x - p.vx * 3, p.y - p.vy * 3, 1, 1, 8); g.globalAlpha = 1;
+      fill(g, p.x - 1, p.y - 1, 2, 2, 7);
     } else if (p.kind === 'archer') {
       fill(g, p.x - p.vx * 3, p.y - p.vy * 3, 1, 1, 24);
       fill(g, p.x - p.vx * 1.5, p.y - p.vy * 1.5, 1, 1, 24);
@@ -2255,7 +2576,8 @@ function drawNight() {
   g.fillRect(0, 0, WORLD_W, WORLD_H);
   g.globalCompositeOperation = 'destination-out';
   nightLight(g, basePos[0], basePos[1], 30 + sin(realTime * 3) * 1.5);
-  for (i = 0; i < towers.length; i++) { t = towers[i]; nightLight(g, t.x, t.y, (t.rage > 0 ? 22 : 15) + t.level * 2); }
+  for (i = 0; i < towers.length; i++) { t = towers[i]; nightLight(g, t.x, t.y, (t.rage > 0 ? 22 : 19) + t.level * 2); }
+  for (i = 0; i < eshots.length; i++) nightLight(g, eshots[i].x, eshots[i].y, 8);
   for (i = 0; i < halls.length; i++) nightLight(g, halls[i].x + 10, halls[i].y + 10, 14);
   for (i = 0; i < projectiles.length; i++) nightLight(g, projectiles[i].x, projectiles[i].y, 7);
   for (i = 0; i < rings.length; i++) if (rings[i].life > rings[i].max * .4) nightLight(g, rings[i].x, rings[i].y, min(30, rings[i].maxR + 4));
@@ -2278,6 +2600,11 @@ function drawEShots() {
     s = eshots[i];
     if (s.bomb) { fill(g, s.x - 1, s.y - 1, 3, 3, 1); fill(g, s.x, s.y - 2, 1, 1, (realTime * 12 | 0) % 2 ? 7 : 5); }
     else if (s.hex) { fill(g, s.x - 1, s.y - 1, 3, 3, 15); fill(g, s.x, s.y, 1, 1, 18); }
+    else if (s.boulder) {
+      g.globalAlpha = .3; fill(g, lerp(s.sx, s.ex, min(1, s.t / s.dur)) - 2, lerp(s.sy, s.ey, min(1, s.t / s.dur)) + 1, 5, 2, 1); g.globalAlpha = 1;
+      var bs = s.mult >= 1 ? 2 : s.mult >= .5 ? 1.5 : 1;
+      disc(g, s.x, s.y, bs + 1, 24); disc(g, s.x, s.y, bs, 23); fill(g, s.x - 1, s.y - 1, 1, 1, 17);
+    }
     else if (s.rock) { fill(g, s.x - 1, s.y - 1, 2, 2, 23); fill(g, s.x - 1, s.y - 1, 1, 1, 17); }
     else { fill(g, s.x - 1, s.y - 1, s.big ? 3 : 2, s.big ? 3 : 2, s.big ? 19 : 5); fill(g, s.x, s.y, 1, 1, 7); }
   }
@@ -2405,6 +2732,38 @@ function drawBossBar() {
   fill(g, 19, y, 66 * ratio, 5, b.enraged ? 20 : 19);
   fill(g, 52, y, 1, 5, 1);
 }
+/* season weather drawn over the map: falling snow in winter, slanted rain
+   with the odd far-off lightning flash in the rainy season */
+function drawWeather() {
+  if (gameState === 'title') return;
+  var g = screen, k, x, y, fade = 1 - seasonFade;
+  if (season === 1) {
+    g.globalAlpha = .1 * fade; fill(g, 0, MAP_Y, W, MAP_H, 8);
+    g.globalAlpha = .85 * fade;
+    for (k = 0; k < 45; k++) {
+      y = MAP_Y + ((k * 41.3 + realTime * (10 + k % 5 * 3)) % MAP_H);
+      x = ((k * 23.7 + sin(realTime * 1.3 + k) * 4) % W + W) % W;
+      fill(g, x, y, k % 4 ? 1 : 2, k % 4 ? 1 : 2, 8);
+    }
+  } else if (season === 2) {
+    g.globalAlpha = .14 * fade; fill(g, 0, MAP_Y, W, MAP_H, 2);
+    g.globalAlpha = .55 * fade;
+    for (k = 0; k < 55; k++) {
+      y = MAP_Y + ((k * 53.1 + realTime * (140 + k % 4 * 20)) % MAP_H);
+      x = ((k * 29.3 - (y - MAP_Y) * .35) % W + W) % W;
+      fill(g, x, y, 1, 3, 22);
+    }
+    /* distant thunder flash now and then */
+    var ph = (realTime * .23) % 1;
+    if (ph < .02) { g.globalAlpha = (.02 - ph) * 12 * fade; fill(g, 0, MAP_Y, W, MAP_H, 8); }
+  }
+  g.globalAlpha = 1;
+  if (season > 0 && gameState === 'play') {
+    var lbl = SEASONS[season] + (nightOn ? ' NIGHT' : '');
+    g.globalAlpha = .7; fill(g, 0, MAP_B - 20, textW(lbl) + 4, 8, 1); g.globalAlpha = 1;
+    textL(lbl, 2, MAP_B - 19, season === 1 ? 18 : 22);
+  }
+}
 function drawMapOverlay() {
   var g = screen, i, z;
   g.save(); g.beginPath(); g.rect(0, MAP_Y, W, MAP_H); g.clip();
@@ -2423,6 +2782,8 @@ function drawMapOverlay() {
     textS(t.s, tp[0], tp[1] - 3 - t.off, t.c);
   }
   g.globalAlpha = 1;
+  drawWeather();
+  drawBubbles();
   if (gameState === 'play') {
     for (i = 0; i < enemies.length; i++) {
       var e = enemies[i];
@@ -2849,6 +3210,7 @@ function mapTap(x, y) {
     if (tapTrack.n >= 3) { tapTrack.n = 0; selTower = t; sellArmed = 0; upgradeTower(t); return; }
     selTower = selTower === t ? null : t; sellArmed = 0; SFX.tap(); return;
   }
+  if (!dragBuild && secretTap(c, r)) { selTower = null; return; }
   if (selTower) { selTower = null; return; }
   if (selected < 0) { if (canPlace(c, r)) pushBanner('PICK A TOWER CARD', 7); return; }
   tryBuild(selected, c, r);
