@@ -557,10 +557,17 @@ var TOWER_TYPES = [
     tag: 'CHAIN LIGHTNING', d: 'ELECTRIC ARCS CHAIN THROUGH GROUPS, AIR TOO.' },
   { id: 'mine', n: 'GOLD MINE', cost: 120, range: 0, cd: 1, dmg: 0, kind: 'mine', air: false, hp: 60, unlock: 3, pc: 6,
     tag: '+1 COIN/SEC', d: 'DIGS UP 1 COIN EVERY SECOND. BALLOONS HUNT MINES AND BOMB THEM. BOSSES CAN HURT IT TOO.' },
-  { id: 'sniper', n: 'SNIPER', cost: 110, range: 64, cd: 2.2, dmg: 30, kind: 'proj', splash: 0, air: true, ps: 420, hp: 45, unlock: 10, pc: 19,
-    tag: 'HUGE RANGE', d: 'SLOW BUT DEADLY SHOTS FROM VERY FAR AWAY. HITS AIR TOO.' },
-  { id: 'flame', n: 'FLAMER', cost: 80, range: 20, cd: .3, dmg: 2, kind: 'flame', air: false, hp: 80, unlock: 12, pc: 5,
-    tag: 'BURNS GROUPS', d: 'SPRAYS FIRE AT GROUND ENEMIES CLOSE BY AND SETS THEM BURNING.' }
+  /* armor-piercing shots, 25% crit chance for 2.5x */
+  { id: 'sniper', n: 'SNIPER', cost: 110, range: 64, cd: 1.7, dmg: 55, kind: 'proj', splash: 0, air: true, ps: 480, hp: 45, unlock: 10, pc: 19,
+    pierce: true, critB: .2, critM: 2.5,
+    tag: 'HUGE RANGE', d: 'HEAVY ARMOR-PIERCING SHOTS FROM VERY FAR AWAY. BIG CRITS. HITS AIR TOO.' },
+  /* fire ignores armor and keeps burning */
+  { id: 'flame', n: 'FLAMER', cost: 80, range: 24, cd: .3, dmg: 3.5, kind: 'flame', air: false, hp: 80, unlock: 12, pc: 5,
+    tag: 'BURNS GROUPS', d: 'SPRAYS FIRE THAT IGNORES ARMOR AT GROUND ENEMIES CLOSE BY AND SETS THEM BURNING.' },
+  /* rapid siege crossbow: straight bolts that pierce up to 3 enemies in a line
+     (100% / 75% / 56% damage), air and ground */
+  { id: 'xbow', n: 'XBOW', cost: 140, range: 52, cd: .25, dmg: 6, kind: 'bolt', air: true, hp: 90, unlock: 14, pc: 23,
+    tag: 'PIERCES 3', d: 'RAPID HEAVY BOLTS FLY STRAIGHT AND PIERCE UP TO 3 ENEMIES IN A LINE. HITS AIR TOO.' }
 ];
 var TOWER_ART = {
   cannon: ['...bb...', '...bb...', '..abba..', '.ahaaaa.', '.aaaaaa.', '..aaaa..'],
@@ -570,7 +577,8 @@ var TOWER_ART = {
   tesla:  ['..oooo..', '.ohoooo.', '.oooooo.', '..oooo..', '...cc...', '..cccc..'],
   mine:   ['.p....p.', '.pppppp.', '..gGgg..', '.gggggg.', '.bbbbbb.', '.bdbbdb.'],
   sniper: ['....l...', '....l...', '...lrl..', '...ww...', '..wwww..', '.wdwwdw.'],
-  flame:  ['...ff...', '..fFFf..', '..fFFf..', '.bbnbbb.', '.bdbbdb.', '.bbbbbb.']
+  flame:  ['...ff...', '..fFFf..', '..fFFf..', '.bbnbbb.', '.bdbbdb.', '.bbbbbb.'],
+  xbow:   ['l..bb..l', '.l.bb.l.', '..lbbl..', '..wwww..', '.wwddww.', '.wdwwdw.']
 };
 var TOWER_LEG = {
   cannon: { a: ['#6f7689', '#7f8aa2', '#93a2c0', '#a9b8d8', '#ffd36a'], b: '#3a3c50', h: [17, 18, 18, 8, 8] },
@@ -580,7 +588,8 @@ var TOWER_LEG = {
   tesla:  { o: [22, 22, 18, 18, 8], h: 8, c: [4, 5, 5, 6, 7] },
   mine:   { p: '#4a3020', g: [6, 6, 7, 7, 7], G: 8, b: ['#8a5a2b', '#986432', '#a87038', '#b87e42', '#d8a24e'], d: '#2a1a10' },
   sniper: { l: '#2a2a3a', r: [19, 19, 20, 20, 8], w: ['#5a4a3a', '#6a5640', '#7a6248', '#8a6e50', '#c8a050'], d: '#1c1418' },
-  flame:  { f: [5, 5, 19, 19, 20], F: [7, 7, 7, 8, 8], b: ['#5a5a6a', '#66667a', '#72728a', '#80809a', '#c0a060'], n: 19, d: '#1c1418' }
+  flame:  { f: [5, 5, 19, 19, 20], F: [7, 7, 7, 8, 8], b: ['#5a5a6a', '#66667a', '#72728a', '#80809a', '#c0a060'], n: 19, d: '#1c1418' },
+  xbow:   { l: ['#3a2a1c', '#3a2a1c', '#4a4a5a', '#5a5a70', '#c8a050'], b: [17, 17, 18, 8, 7], w: ['#7a5228', '#86592c', '#946232', '#a26c38', '#d8a24e'], d: '#2a1a10' }
 };
 var STONE_S = [11, 11, 23, 23, 3], STONE_H = [17, 18, 24, 6, 7];
 function towerSprite(id, lv) {
@@ -599,9 +608,9 @@ var SPELLS = [
 var HALL_ART = ['...rr...', '..rRrr..', '.rRrrrr.', 'rrrrrrrr', '.wwwwww.', '.wdwwyw.', '.wdwwww.', '.wdwwww.'];
 var GEM_ART = ['..gggg..', '.gGgggg.', 'gGgggggg', 'gggggggg', '.gggggg.', '..gggg..', '...gg...', '........'];
 /* the 5-card bar: 5 towers, then swipe for the 3 spells */
-var CARD_ITEMS = [{ t: 0, s: -1 }, { t: 1, s: -1 }, { t: 2, s: -1 }, { t: 3, s: -1 }, { t: 4, s: -1 }, { t: 5, s: -1 }, { t: 6, s: -1 }, { t: 7, s: -1 },
+var CARD_ITEMS = [{ t: 0, s: -1 }, { t: 1, s: -1 }, { t: 2, s: -1 }, { t: 3, s: -1 }, { t: 4, s: -1 }, { t: 5, s: -1 }, { t: 6, s: -1 }, { t: 7, s: -1 }, { t: 8, s: -1 },
   { t: -1, s: 0 }, { t: -1, s: 1 }, { t: -1, s: 2 }];
-var SPELL_CARD0 = 8; /* card index of the first spell */
+var SPELL_CARD0 = 9; /* card index of the first spell */
 var CARD_MAX = (CARD_ITEMS.length - CARD_SLOTS) * CARD_STEP;
 var AIM = ['FIRST', 'LAST', 'TOUGH', 'WEAK', 'CLOSE'];
 var DMG = [1, 1.6, 2.4, 3.5, 5], MAX_LEVEL = 4;
@@ -756,6 +765,7 @@ var SFX = {
     if (id === 'archer') { if (sfxOK('f-a', 70)) tone(1400, 700, 'triangle', .05, .035); }
     else if (id === 'cannon') { if (sfxOK('f-c', 90)) { noise(.12, .16, 'lowpass', 500); tone(140, 60, 'sine', .14, .11); } }
     else if (id === 'mortar') { if (sfxOK('f-m', 120)) { tone(110, 70, 'sine', .2, .13); noise(.15, .1, 'lowpass', 300); } }
+    else if (id === 'xbow') { if (sfxOK('f-x', 90)) { tone(700, 300, 'triangle', .06, .05); noise(.04, .06, 'highpass', 3500); } }
     else if (id === 'sniper') { if (sfxOK('f-s', 150)) { noise(.08, .18, 'highpass', 2500); tone(900, 200, 'square', .1, .06); } }
     else if (id === 'flame') { if (sfxOK('f-fl', 160)) noise(.25, .06, 'bandpass', 700); }
     else if (id === 'frost') { if (sfxOK('f-f', 120)) { tone(1500, 2200, 'sine', .12, .03); tone(1900, 2600, 'sine', .14, .025, .03); } }
@@ -843,7 +853,7 @@ var gameState = 'title';
 var coins = 0, lives = 0, maxLives = 0, wave = 0, zonesUnlocked = 1, speed = 1, overcharge = 0;
 var towers = [], enemies = [], projectiles = [], orbs = [], halls = [], towerAt = {}, eshots = [], zones = [];
 var particles = [], rings = [], texts = [], beams = [], flashes = [], flyers = [];
-var unlockedT = [false, false, false, false, false, false, false, false], unlockedS = [false, false, false];
+var unlockedT = [false, false, false, false, false, false, false, false, false], unlockedS = [false, false, false];
 var spellGlow = [0, 0, 0], spellAff = [false, false, false], spellChime = [0, 0, 0], spellSel = -1, dragSpell = null, freeSpells = 0;
 var waveActive = false, nextWaveTimer = 0, spawnTimer = 0, queue = [], waveTotal = 0, waveDone = 0, waveLeaks = 0;
 var slowMo = 0, shake = 0;
@@ -1813,8 +1823,8 @@ function updateTowers(dt) {
     t.cd = def.cd * (1 - .08 * t.level) * (t.rage > 0 ? .5 : 1);
     t.recoil = .1;
     dmg = towerDmg(t);
-    crit = rand() < .05 + .03 * t.level;
-    if (crit) dmg *= 2;
+    crit = rand() < .05 + .03 * t.level + (def.critB || 0);
+    if (crit) dmg *= def.critM || 2;
     fire(t, def, target, dmg, range, crit);
   }
 }
@@ -1823,7 +1833,7 @@ function fire(t, def, target, dmg, range, crit) {
   SFX.fire(def.id);
   if (def.kind === 'proj') {
     projectiles.push({ kind: def.id, x: t.x, y: t.y - 4, target: target, tx: target.x, ty: target.y, speed: def.ps,
-      dmg: dmg, splash: def.splash, air: def.air, life: 2.5, crit: crit, vx: 0, vy: -1 });
+      dmg: dmg, splash: def.splash, air: def.air, life: 2.5, crit: crit, vx: 0, vy: -1, pierce: !!def.pierce });
     if (def.id === 'cannon') burst(t.x, t.y - 7, [17, 23], 3, 10);
   } else if (def.kind === 'mortar') {
     var flight = .9 + min(.6, hypot(target.x - t.x, target.y - t.y) / 120);
@@ -1839,6 +1849,13 @@ function fire(t, def, target, dmg, range, crit) {
       if (hypot(e.x - t.x, e.y - t.y) <= range) hit(e, dmg, { slow: slow });
     }
     for (i = 0; i < 5; i++) particles.push({ x: t.x + (rand() - .5) * range * 1.2, y: t.y + (rand() - .5) * range * 1.2, vx: 0, vy: 6, g: 0, life: .5, max: .5, color: 18, size: 1 });
+  } else if (def.kind === 'bolt') {
+    /* straight bolt aimed slightly ahead of the target; pierces up to 3 */
+    var lead = target.air ? 0 : .12, ax = target.x, ay = target.y;
+    if (!target.air && routes[target.route]) { var ap = pathToXY(routes[target.route], target.d + target.speed * lead); ax = ap[0]; ay = ap[1]; }
+    var bdx = ax - t.x, bdy = ay - (t.y - 4), bl = hypot(bdx, bdy) || 1;
+    projectiles.push({ kind: 'xbow', x: t.x, y: t.y - 4, vx: bdx / bl, vy: bdy / bl, speed: 320, dist: range + 14, dmg: dmg,
+      left: 3, mult: 1, hitList: [], crit: crit, life: 2 });
   } else if (def.kind === 'flame') {
     /* fire cone toward the target: hits every ground enemy inside it and sets it burning */
     var ang = M.atan2(target.y - t.y, target.x - t.x), da;
@@ -1848,9 +1865,9 @@ function fire(t, def, target, dmg, range, crit) {
       var fd = hypot(e.x - t.x, e.y - t.y);
       if (fd > range) continue;
       da = abs(((M.atan2(e.y - t.y, e.x - t.x) - ang + 9.4248) % 6.2832) - 3.1416);
-      if (da > .6 && fd > 6) continue;
-      hit(e, dmg, { crit: crit && e === target });
-      e.burnT = 2.5; e.burnD = max(e.burnD || 0, dmg * 1.2);
+      if (da > .8 && fd > 6) continue;
+      hit(e, dmg, { crit: crit && e === target, pierce: true });
+      e.burnT = 3; e.burnD = max(e.burnD || 0, dmg * 1.5);
     }
     for (i = 0; i < 4 && particles.length < 450; i++) {
       var sp2 = 30 + rand() * 30, a2 = ang + (rand() - .5) * 1;
@@ -1889,6 +1906,21 @@ function updateProjectiles(dt) {
   var i, p, dx, dy, d, step, k;
   for (i = 0; i < projectiles.length; i++) {
     p = projectiles[i];
+    if (p.kind === 'xbow') {
+      step = p.speed * dt;
+      p.x += p.vx * step; p.y += p.vy * step; p.dist -= step;
+      for (k = 0; k < enemies.length && p.left > 0; k++) {
+        var be = enemies[k];
+        if (be.dead || be.under || be.ph || p.hitList.indexOf(be) >= 0) continue;
+        if (hypot(be.x - p.x, be.y - p.y) > 6) continue;
+        p.hitList.push(be);
+        hit(be, p.dmg * p.mult, { crit: p.crit && p.mult === 1 });
+        p.left--; p.mult *= .75;
+        if (p.hitList.length === 3) floatText(be.x, be.y - 10, 'x3!', 23);
+      }
+      if (p.left <= 0 || p.dist <= 0) p.life = 0;
+      continue;
+    }
     if (p.target && !p.target.dead) { p.tx = p.target.x; p.ty = p.target.y; }
     if (p.kind === 'mortar') {
       p.t += dt;
@@ -1901,7 +1933,10 @@ function updateProjectiles(dt) {
     dx = p.tx - p.x; dy = p.ty - p.y; d = hypot(dx, dy) || 1; step = p.speed * dt;
     if (d <= step + 1) {
       if (p.splash > 0) explode(p);
-      else if (p.target && !p.target.dead) hit(p.target, p.dmg, { crit: p.crit });
+      else if (p.target && !p.target.dead) {
+        hit(p.target, p.dmg, { crit: p.crit, pierce: p.pierce });
+        if (p.kind === 'sniper' && p.crit) floatText(p.target.x, p.target.y - 12, 'HEADSHOT!', 7);
+      }
       p.life = 0;
     } else {
       p.vx = dx / d; p.vy = dy / d;
@@ -2197,7 +2232,7 @@ function restart() {
   towers = []; enemies = []; projectiles = []; orbs = []; halls = []; towerAt = {}; eshots = []; zones = []; bolts = []; bubbles = [];
   season = 0; seasonFade = 0; treeTaps = {}; treeDone = {}; keepTaps = 0; keepGift = false;
 particles = []; rings = []; texts = []; beams = []; flashes = []; flyers = [];
-  unlockedT = [false, false, false, false, false, false, false, false]; unlockedS = [false, false, false];
+  unlockedT = [false, false, false, false, false, false, false, false, false]; unlockedS = [false, false, false];
   spellGlow = [0, 0, 0]; spellAff = [false, false, false]; spellChime = [0, 0, 0]; spellSel = -1; dragSpell = null; freeSpells = 0;
   waveActive = false; nextWaveTimer = 0; spawnTimer = 0; queue = []; waveTotal = 0; waveDone = 0; waveLeaks = 0;
   slowMo = 0; shake = 0; redFlash = 0; whiteFlash = 0; greenFlash = 0;
@@ -2548,6 +2583,10 @@ function drawProjectiles() {
     if (p.kind === 'mortar') {
       g.globalAlpha = .3; fill(g, p.gx - 2, p.gy, 4, 2, 1); g.globalAlpha = 1;
       fill(g, p.x - 1, p.y - 1, 3, 3, 1); fill(g, p.x, p.y - 1, 1, 1, 23);
+    } else if (p.kind === 'xbow') {
+      fill(g, p.x - p.vx * 4, p.y - p.vy * 4, 1, 1, 24);
+      fill(g, p.x - p.vx * 2, p.y - p.vy * 2, 1, 1, 17);
+      fill(g, p.x, p.y, 1, 1, 8); fill(g, p.x + p.vx, p.y + p.vy, 1, 1, 18);
     } else if (p.kind === 'sniper') {
       g.globalAlpha = .5; fill(g, p.x - p.vx * 6, p.y - p.vy * 6, 1, 1, 8); fill(g, p.x - p.vx * 3, p.y - p.vy * 3, 1, 1, 8); g.globalAlpha = 1;
       fill(g, p.x - 1, p.y - 1, 2, 2, 7);
