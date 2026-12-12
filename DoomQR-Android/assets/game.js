@@ -558,7 +558,7 @@ var TOWER_TYPES = [
   { id: 'mine', n: 'GOLD MINE', cost: 120, range: 0, cd: 1, dmg: 0, kind: 'mine', air: false, hp: 60, unlock: 3, pc: 6,
     tag: '+1 COIN/SEC', d: 'DIGS UP 1 COIN EVERY SECOND. BALLOONS HUNT MINES AND BOMB THEM. BOSSES CAN HURT IT TOO.' },
   /* armor-piercing shots, 25% crit chance for 2.5x */
-  { id: 'sniper', n: 'SNIPER', cost: 110, range: 64, cd: 1.7, dmg: 55, kind: 'proj', splash: 0, air: true, ps: 480, hp: 45, unlock: 10, pc: 19,
+  { id: 'sniper', n: 'SNIPER', cost: 110, range: 77, cd: 1.7, dmg: 44, kind: 'proj', splash: 0, air: true, ps: 480, hp: 45, unlock: 10, pc: 19,
     pierce: true, critB: .2, critM: 2.5,
     tag: 'HUGE RANGE', d: 'HEAVY ARMOR-PIERCING SHOTS FROM VERY FAR AWAY. BIG CRITS. HITS AIR TOO.' },
   /* fire ignores armor and keeps burning */
